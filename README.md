@@ -9,7 +9,7 @@ enforcement for ML model artifacts — from CI to Kubernetes admission.**
 
 [![CI](https://github.com/purser-io/purser/actions/workflows/ci.yml/badge.svg)](https://github.com/purser-io/purser/actions/workflows/ci.yml)
 &nbsp;[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-&nbsp;![Version](https://img.shields.io/badge/version-0.3.0-informational.svg)
+&nbsp;![Version](https://img.shields.io/badge/version-0.4.0-informational.svg)
 &nbsp;![Python](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)
 &nbsp;![Tests](https://img.shields.io/badge/tests-353%20passing-brightgreen.svg)
 &nbsp;![Lint](https://img.shields.io/badge/lint-ruff-000000.svg)
@@ -23,7 +23,8 @@ gathers signals about a model artifact, evaluates them against a
 **user-defined policy**, and renders one verdict — `PASS` / `WARN` / `FAIL` /
 `BLOCKED` — that it **enforces in CI and at Kubernetes admission**. Policy can
 restrict models by **country of origin**, **publisher**, **name**, **model
-format/type**, or **signer identity**, and require verified provenance
+format/type**, **declared licence**, **declared base model**, or **signer
+identity**, and require verified provenance
 (`require_signed`). Ships as a CLI, a REST API, container images, a Helm
 chart, and a `ValidatingAdmissionWebhook`.
 
@@ -68,7 +69,7 @@ Scan a local model store with the published image. Multi-arch
 
 ```bash
 docker run --rm -v /path/to/models:/models:ro \
-  ghcr.io/purser-io/purser:0.3.0 purser scan /models
+  ghcr.io/purser-io/purser:0.4.0 purser scan /models
 ```
 
 **Running local LLMs?** Ollama stores models as *extensionless* `sha256-…`
@@ -77,7 +78,7 @@ point it straight at the store and GGUF files are recognised anyway:
 
 ```bash
 docker run --rm -v ~/.ollama/models:/models:ro \
-  ghcr.io/purser-io/purser:0.3.0 purser scan /models
+  ghcr.io/purser-io/purser:0.4.0 purser scan /models
 ```
 
 Or without Docker:
@@ -98,7 +99,7 @@ and K3s recipes.
 - [Using Purser](#using-purser) · [What it detects](#what-it-detects) · [How Purser compares](#how-purser-compares)
 - [Policy engine](#policy-engine) · [Verified provenance](#verified-provenance-model-signing) · [Authentication](#authentication-and-api-keys)
 - [Install & CLI](#install-and-cli-usage) · [REST API](#rest-api) · [Observability](#observability)
-- [Quickstart](#quickstart--60-seconds-no-clone) · [Homelab](docs/homelab.md) · [ML-BOM](#ai-bill-of-materials-ml-bom) · [Compliance](#compliance-mapping) · [Docker](#docker) · [Deep analysis](#deep-analysis-optional-companion) · [Signal sources](#signal-sources-upstream-intelligence) · [Supply chain](#supply-chain-of-purser-itself) · [Kubernetes](#kubernetes)
+- [Quickstart](#quickstart--60-seconds-no-clone) · [Homelab](docs/homelab.md) · [ML-BOM](#ai-bill-of-materials-ml-bom) · [Compliance](#compliance-mapping) · [Docker](#docker) · [Deep analysis](#deep-analysis-optional-companion) · [Hub scans](#hub-scans-pinned-decided-early-re-checked) · [Signal sources](#signal-sources-upstream-intelligence) · [Supply chain](#supply-chain-of-purser-itself) · [Kubernetes](#kubernetes)
 - [Security model](#security-model) · [Development](#development) · [Docs & security](#roadmap-and-security-posture) · [Contributing](#contributing) · [License](#license)
 
 ## Using Purser
@@ -108,7 +109,7 @@ scan models against the in-cluster service (rules change via `helm upgrade`, no
 rebuild). Two patterns:
 
 ```bash
-helm install purser oci://ghcr.io/purser-io/charts/purser --version 0.3.0 \
+helm install purser oci://ghcr.io/purser-io/charts/purser --version 0.4.0 \
   -n purser --create-namespace
 KEY=$(kubectl -n purser get secret purser-auth -o jsonpath='{.data.api-key}' | base64 -d)
 
@@ -144,7 +145,7 @@ scan-models:
 **In GitHub Actions** — the [`purser-io/purser`](action.yml) action does the same in one step and fails the job on findings/blocked:
 
 ```yaml
-- uses: purser-io/purser@v0.3.0   # or pin a commit SHA
+- uses: purser-io/purser@v0.4.0   # or pin a commit SHA
   with:
     path: ./models
     policy: .purser/policy.yaml   # optional; sarif written to purser.sarif
@@ -215,7 +216,7 @@ re-verified **August 2026** — projects evolve; verify before relying on a cell
 | Docker + Kubernetes deploy | ✅ | ❌ | ❌ | ❌ | ◐ | ◐ |
 | Deploy-time enforcement (CI action + K8s admission webhook) | ✅ | ❌ | ❌ | ❌ | ❌ | ◐ |
 | Ingests upstream/third-party scanner verdicts (plugin signals) | ✅ | ❌ | ❌ | ❌ | ❌ | ◐ |
-| Known-bad denylist (content hashes + publisher globs, offline refresh) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Known-bad denylist (content hashes + publisher globs, offline refresh; open hash feed) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Loader-CVE intel (declared framework version → known load-time RCE, refreshable) | ✅⁵ | ❌ | ❌ | ❌ | ◐ | ✅ |
 | Live threat feeds / behavioral backdoor / dashboards | ❌⁵ | ❌ | ❌ | ❌ | ❌ | ✅ |
 
@@ -258,6 +259,13 @@ need policy/provenance. All static scanners — this one included — can be eva
 novel pickle gadgets; treat a clean scan as
 necessary, not sufficient.
 
+> **"Hugging Face already scans models — why would we need Purser?"** The Hub
+> flags files hosted on the Hub; a flag is a warning badge, and the file still
+> downloads. Purser turns evidence into an enforced decision, for models from
+> anywhere, under your own policy. The sourced, gap-by-gap answer — including
+> what Purser does *not* do — is in
+> [docs/huggingface-already-scans.md](docs/huggingface-already-scans.md).
+
 > **Reproducible numbers.** These rows aren't just asserted — a head-to-head
 > harness runs Purser and the OSS peers over a shared known-answer corpus and
 > publishes detection / miss / false-positive figures: **100% detection on the
@@ -297,6 +305,15 @@ denylist:                   # known-bad IOCs — any match is BLOCKED
   models: ["*/nullif-ai*"]  # repo/name globs
   files: [/feeds/bad.txt]   # external hash feeds (one digest per line),
                             #   re-read every scan — refresh like AV signatures
+  feed: true                # also use Purser's known-bad model feed
+licenses:                   # the licence the model card DECLARES
+  mode: allowlist           # off | allowlist | blocklist
+  list: [apache-2.0, mit, "bsd-*"]
+  unknown: deny             # allow | warn | deny
+lineage:                    # the base model the card DECLARES
+  mode: allowlist           # off | allowlist | blocklist
+  base_models: ["meta-llama/*", "mistralai/*"]
+  undeclared: allow         # allow | warn | deny
 max_file_size_mb: 51200
 rules:                      # per-rule overrides
   - id: PICKLE_UNKNOWN_IMPORT
@@ -315,6 +332,14 @@ model's repo id (full and last component) and the scan target's basename. For a
 local file/dir, tag it with `--repo-id org/name` so name policies apply:
 `purser scan ./model --repo-id evilcorp/badmodel`.
 
+**Licence and lineage** (the `licenses` and `lineage` blocks) gate on what the
+model card declares: its `license:` and the `base_model:` a fine-tune or
+quantisation says it came from. They are read from the Hub for `hf://` scans
+(and decided before download), from `README.md` in a scanned directory, or
+from `--license`. Both are the publisher's claims, not verified facts: they
+keep out models whose *stated* terms or origin you cannot accept. Example:
+[`policies/permissive-licenses.yaml`](policies/permissive-licenses.yaml).
+
 **Known-bad denylist** (the `denylist` block) is the AV-signature analogue for
 model artifacts: exact content hashes, publisher globs, and repo globs that
 always `BLOCK`. `denylist.files` points at external feed files (bare hex or
@@ -323,8 +348,23 @@ updated feed — a remounted ConfigMap, a synced IOC list — takes effect witho
 a policy reload. Populate it from upstream `unsafe` verdicts, incident
 response, or your own curation.
 
+`denylist.feed: true` adds **Purser's known-bad model feed**: the SHA-256 of
+files the Hugging Face Hub's scanners marked `unsafe` and a second scanner
+corroborated, each recorded with the repository and commit it was seen in
+([`known_bad_models.txt`](src/purser/data/known_bad_models.txt)). The Hub
+removes malicious repositories and the warning goes with them; the feed is
+what lets a copy downloaded earlier still be recognised, including by
+`purser recheck`. It ships with the package, grows from a weekly sweep
+(`scripts/harvest_known_bad.py`, reviewed PR), and refreshes on your side with
+`purser update-intel`. As of 0.4.0 it contains only three inert test-fixture
+hashes (the first sweep of 1,200 repositories found nothing else that a
+second scanner corroborated). It is a sample of recent Hub activity, not a census,
+and it records scanner verdicts, so it can contain false positives. It is off
+unless a policy opts in (`policies/strict.yaml` does).
+
 Example policies live in [`policies/`](policies/): `default.yaml`,
-`strict.yaml`, `allowlist-us-eu.yaml`, `signed-only.yaml`.
+`strict.yaml`, `allowlist-us-eu.yaml`, `signed-only.yaml`,
+`permissive-licenses.yaml`.
 
 ## Verified provenance (model signing)
 
@@ -425,7 +465,10 @@ purser scan model.pkl --format sarif > report.sarif                     # CI int
 purser scan ./model-dir --format cyclonedx -o mlbom.json                # CycloneDX 1.7 ML-BOM
 purser policy-check policies/strict.yaml
 purser origins deepseek-ai
-purser update-intel                    # refresh loader-CVE intel (no upgrade needed)
+purser update-intel                    # refresh loader-CVE intel + the known-bad feed (no upgrade needed)
+purser scan hf://org/model --revision <commit-sha>   # pin the scan to one commit
+purser recheck --store approved.txt    # do past approvals still stand today?
+purser hub-identities                  # repositories recorded for namespace-reuse checks
 ```
 
 Exit codes: `0` pass/warn · `1` findings ≥ fail threshold · `2` blocked by
@@ -469,6 +512,10 @@ curl -H "X-API-Key: $PURSER_API_KEY" \
 | `PURSER_EXFIL_XOR` | `1` | `0`/`false` disables single-byte-XOR de-obfuscation of embedded payloads. |
 | `PURSER_ENABLE_HF` | `0` | Must be `1`/`true` to enable `POST /v1/scan/huggingface`. |
 | `PURSER_HF_ALLOWLIST` | *(empty)* | Comma-separated `org/` or `org/repo` prefixes permitted for the HF endpoint once enabled. |
+| `PURSER_HF_PREFLIGHT` | `1` | `0` disables the [pre-download decision](#hub-scans-pinned-decided-early-re-checked): every Hub scan downloads the repo even when its metadata already fails the policy. The revision is still resolved and pinned. |
+| `PURSER_HF_REQUIRE_PINNED` | `0` | `1` reports a Hub scan of a moving ref (`main`, a branch, a tag) as a LOW `HF_REVISION_UNPINNED` finding; add `rules: [{id: HF_REVISION_UNPINNED, action: deny}]` to block it. |
+| `PURSER_HUB_LEDGER` | `~/.purser/hub_identities.json` | Where repository identities are remembered for namespace-reuse detection. Point at persistent storage in a container; `off` disables the record (and the check). |
+| `PURSER_HUB_LEDGER_CONFIGMAP` | *(unset)* | In-cluster alternative: name of a ConfigMap holding the record, shared by every replica (Helm `hf.identityLedger.enabled` wires this + RBAC). Also: `_KEY` (default `hub_identities.json`), `_NAMESPACE`. |
 | `PURSER_ENABLE_DEEP` | `0` | Must be `1`/`true` to run the deep-analysis companion (see below). |
 | `PURSER_DEEP_URL` | *(empty)* | Base URL of the `purser-deep` service. If enabled but empty, the core runs the analyzers in-process when the package is importable. |
 | `PURSER_SIGNALS` | `1` | Disables all [signal sources](#signal-sources-upstream-intelligence) when falsy (`0`/`false`/`no`/`off`). Network-using built-ins run only on hub-fetched scans; the offline `loader-cves` source runs on every scan; third-party plugins decide their own applicability. |
@@ -479,8 +526,10 @@ curl -H "X-API-Key: $PURSER_API_KEY" \
 | `PURSER_LOADER_CVES` | *(vendored)* | Path to a loader-CVE dataset that replaces both the vendored one and any `update-intel` copy — full operator control (air-gap distribution). |
 | `PURSER_INTEL_URL` | *(project repo)* | URL `purser update-intel` fetches the dataset from — point at an internal mirror. |
 | `PURSER_INTEL_DIR` | `~/.purser` | Where `update-intel` installs the dataset (scans prefer it over the vendored copy). |
+| `PURSER_KNOWN_BAD` | *(vendored)* | Path to a known-bad model feed used in place of any `update-intel` copy (air-gap distribution). Its entries are added to the vendored feed; no copy can remove a vendored entry. Used by policies with `denylist.feed: true`. |
+| `PURSER_KNOWN_BAD_URL` | *(project repo)* | URL `purser update-intel` fetches the known-bad feed from — point at an internal mirror. |
 | `PURSER_CARD_ATTESTATIONS` | `0` | `1`/`true`/`yes`/`on` enables the opt-in model-card / eval-attestation gate on hub scans. Distinct from the generic per-source gate `PURSER_SIGNAL_CARD_ATTESTATIONS` — both must be enabled for the gate to run. |
-| `PURSER_AUTO_APPROVE` | `0` | `1` auto-populates the admission webhook's approved-digest list from verdicts: verdicts in `PURSER_AUTO_APPROVE_VERDICTS` (default `PASS`) approve each scanned file's sha256; FAIL/BLOCKED revokes. |
+| `PURSER_AUTO_APPROVE` | `0` | `1` auto-populates the admission webhook's approved-digest list from verdicts: verdicts in `PURSER_AUTO_APPROVE_VERDICTS` (default `PASS`) approve each scanned file's sha256; FAIL/BLOCKED revokes. Each entry records its source (`hf://org/name@<commit>` for Hub scans) so `purser recheck` can re-evaluate it later. |
 | `PURSER_APPROVALS_PATH` | *(unset)* | File backend for auto-approval (the exact format the webhook reads — commit/sync it into the ConfigMap via GitOps). |
 | `PURSER_APPROVALS_CONFIGMAP` | *(unset)* | In-cluster backend: name of the ConfigMap to patch via the K8s API (ServiceAccount token; the Helm chart's `admission.autoApprove.enabled` wires this + RBAC). Also: `_KEY` (default `approved.txt`), `_NAMESPACE`. |
 | `PURSER_SCAN_ROOT` | `/models` | Path-scan confinement root. |
@@ -685,10 +734,10 @@ with `make base-digest`.
 # Pull the published, signed, multi-arch image (also -hf and -deep variants):
 docker run --rm -v $PWD/models:/models:ro -v $PWD/policies:/policies:ro \
   -e PURSER_POLICY=/policies/strict.yaml -p 8080:8080 \
-  ghcr.io/purser-io/purser:0.3.0
+  ghcr.io/purser-io/purser:0.4.0
 # one-shot CLI scan:
 docker run --rm -v $PWD/models:/models:ro \
-  ghcr.io/purser-io/purser:0.3.0 purser scan /models
+  ghcr.io/purser-io/purser:0.4.0 purser scan /models
 
 # …or build locally: make build (core) · make build-hf · make build-deep → purser:dev
 ```
@@ -720,6 +769,94 @@ a strong second opinion, not a gate on their own. They do **not** detect
 *trained* backdoors / data poisoning (learned behavior), which needs
 model-evaluation tooling and stays out of scope. CVE feeds and volumetric-DoS
 protection are also out of scope (use an edge WAF / scanner platform).
+
+## Hub scans: pinned, decided early, re-checked
+
+Three things happen on every `hf://` scan (CLI) and `POST /v1/scan/huggingface`
+that the Hub itself does not do for you. The sourced comparison is in
+[docs/huggingface-already-scans.md](docs/huggingface-already-scans.md).
+
+**1. The scan is pinned and says what it covered.** Purser asks the Hub which
+commit the requested revision points at, downloads exactly that commit, and
+records it:
+
+```console
+$ purser scan hf://org/model
+Revision: 607a30d783df… (moving ref `main` — pin with --revision 607a30d783df…)
+```
+
+The report carries it under `metadata.hf` (`resolved_revision`, `pinned`,
+`repo_oid`, `created_at`). Set `PURSER_HF_REQUIRE_PINNED=1` to make a scan of
+a moving ref a finding (`HF_REVISION_UNPINNED`, LOW) that a policy can deny.
+
+The same metadata identifies the *repository*, not just its name. The first
+scan of a repo id records the Hub's repository object id; a later scan that
+finds a different repository behind the same id (a deleted or transferred
+namespace registered again) fails with `HF_NAMESPACE_REUSED` (HIGH) until you
+accept it with `purser hub-identities --forget org/model`. An id the Hub is
+redirecting after a rename is reported as `HF_REPO_REDIRECTED` (LOW). This is
+trust on first use: it starts protecting you at your first scan, and the
+record must live on persistent storage (`PURSER_HUB_LEDGER`).
+
+**2. The decision is made before the download where it can be.** Model name
+rules, publisher and origin rules, `require_signed`, declared licence and base
+model, denylisted content hashes
+(the Hub publishes each LFS file's SHA-256) and upstream `unsafe` verdicts are
+all knowable from metadata. When they already produce `FAIL` or `BLOCKED`,
+Purser stops there and fetches no model file:
+
+```console
+$ purser scan hf://mcpotato/42-eicar-street
+Decided before download: 9 file(s) listed, none fetched (--no-preflight to download and scan anyway)
+Verdict:  FAIL
+```
+
+Two limits keep this sound. Metadata can block but never clear: a listing that
+raises nothing is downloaded and scanned as before. And when a repo contains a
+signature or provenance file, the rules those files can change (publisher,
+origin, signing, identity) wait for the full scan. `--no-preflight` or
+`PURSER_HF_PREFLIGHT=0` always downloads. The report marks an early decision
+with `metadata.preflight.decided: true` and lists the repo's files with format
+`not-downloaded`.
+
+**3. Past approvals are re-checked.** An approval is a point-in-time decision;
+the Hub rescans, feeds grow and policies change afterwards.
+
+```bash
+purser recheck --store approved.txt             # report; exit 1 if anything would be revoked
+purser recheck --store approved.txt --revoke    # remove those digests from the store
+purser recheck --policy policies/strict.yaml --format json -o recheck.json
+```
+
+For every approved digest `recheck` consults the policy's known-bad hashes
+(including `denylist.files` feeds). For approvals that came from a Hub scan it
+also re-evaluates today's policy over the Hub's current metadata for the
+recorded commit: fresh upstream verdicts, name and publisher rules, repository
+identity. Nothing is downloaded unless you pass `--full`, which re-scans each
+source as well.
+
+| Status | Meaning |
+|---|---|
+| `ok` | would still be approved |
+| `revoke` | would not be approved today (`--revoke` removes it) |
+| `attention` | cannot be confirmed either way: the source is gone, disabled or unreachable, a signal could not be gathered, or no commit was recorded with the approval. Reported, never revoked automatically |
+| `unverified` | no Hub source recorded (a local or uploaded file); only the hash denylist applied |
+
+`--revoke --max-revocations N` removes nothing when more than `N` digests
+would go, so a bad feed or a policy mistake cannot empty the approved list
+unattended. An `--origin` or `--publisher` passed to the approving scan is
+recorded with the approval and used again here.
+
+Without `--store` it uses the store auto-approval writes to
+(`PURSER_APPROVALS_PATH` or `PURSER_APPROVALS_CONFIGMAP`), so the same command
+works as a scheduled job next to the admission webhook. The Helm chart ships
+that job (`admission.recheck.enabled=true`) with a `PurserRecheckFailed`
+alert, and can keep the identity record in a shared ConfigMap
+(`hf.identityLedger.enabled=true`); see the
+[chart README](deploy/helm/purser/README.md#admission-webhook-deploy-time-enforcement). Approvals recorded
+before this feature carry no commit, so they are compared with the
+repository's current default branch and reported as `attention` when that
+fails: the approved bytes may not be the ones now on the branch.
 
 ## Signal sources (upstream intelligence)
 
@@ -753,6 +890,12 @@ Two rules keep this honest:
   finding rather than silently missing coverage. Third-party plugins you
   install can add their own network paths — audit a plugin before enabling it,
   and pin `PURSER_SIGNAL_<NAME>=0` for any you don't want.
+
+**Built-in: Hub repository identity** (`hf-identity`). Reads the metadata the
+Hub scan path already fetched (no request of its own) and reports
+`HF_NAMESPACE_REUSED`, `HF_REPO_REDIRECTED` and the opt-in
+`HF_REVISION_UNPINNED`; see
+[Hub scans](#hub-scans-pinned-decided-early-re-checked).
 
 **Built-in: model-card / eval-attestation gate** (`card-attestations`,
 **opt-in**: `PURSER_CARD_ATTESTATIONS=1`). For organizations that want models
@@ -798,6 +941,11 @@ is >90 days old, table-format scans print a one-line hint. Air-gapped: point
 `PURSER_LOADER_CVES` (in Kubernetes, a mounted ConfigMap). Run
 `purser update-intel` on a cron/CI schedule for a fleet.
 
+The same command refreshes the [known-bad model feed](#policy-engine) under
+the same rules (`PURSER_KNOWN_BAD` env → `~/.purser/` → vendored;
+`PURSER_KNOWN_BAD_URL` for a mirror). A feed that fails validation is reported
+and the previous copy kept, without undoing the loader-CVE update.
+
 **Writing your own.** Third-party sources register via the `purser.signals`
 entry-point group — expose a zero-arg factory returning an object with
 `name`, `available(ctx)`, and `collect(ctx) -> list[Finding]`:
@@ -841,7 +989,7 @@ Secret, and optional HF-worker + deep-companion subcharts (auto-wired):
 
 ```bash
 # published OCI chart (defaults to the ghcr.io/purser-io/purser images)…
-helm install purser oci://ghcr.io/purser-io/charts/purser --version 0.3.0 \
+helm install purser oci://ghcr.io/purser-io/charts/purser --version 0.4.0 \
   -n purser --create-namespace
 # …or from a source checkout: helm install purser deploy/helm/purser ...
 helm test purser -n purser

@@ -3,6 +3,7 @@
 #  - pickle-family formats are banned outright (use safetensors/GGUF/ONNX)
 #  - models originating from listed countries are blocked
 #  - unknown origin is a hard deny (must be provenanced)
+#  - content on the known-bad model feed is blocked
 version: 1
 name: strict
 fail_on:
@@ -17,6 +18,8 @@ origin:
 publishers:
   blocked: []
   allowed: []
+denylist:
+  feed: true                # block content on Purser's known-bad model feed
 max_file_size_mb: 51200
 rules:
   - id: PICKLE_UNKNOWN_IMPORT

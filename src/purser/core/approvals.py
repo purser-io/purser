@@ -30,24 +30,19 @@ break a scan — and every action is reported in the scan's
 
 from __future__ import annotations
 
-import json
 import logging
 import re
-import ssl
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from purser.core.env import env_get
 from purser.core.findings import ScanReport, Verdict
+from purser.core.k8s import ConfigMapKey
 
 _log = logging.getLogger("purser.approvals")
 
 _HEX64 = re.compile(r"(?:sha256:)?([a-fA-F0-9]{64})")
-
-_SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 
 _REVOKE_VERDICTS = {Verdict.FAIL, Verdict.BLOCKED}
 
@@ -65,6 +60,21 @@ def parse_digests(text: str) -> set[str]:
     return out
 
 
+def parse_entries(text: str) -> dict[str, str]:
+    """Digest -> note from approved-list text (notes follow a ``#``)."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = _HEX64.search(stripped)
+        if not m:
+            continue
+        note = stripped.split("#", 1)[1].strip() if "#" in stripped else ""
+        out[m.group(1).lower()] = note
+    return out
+
+
 def render_digests(digests: dict[str, str]) -> str:
     """Render digest -> note as the file format the webhook reads."""
     lines = ["# Purser approved model digests — managed by auto-approval",
@@ -77,7 +87,28 @@ def render_digests(digests: dict[str, str]) -> str:
 
 def _clean_note(s: str) -> str:
     return "".join(c for c in s.replace("\n", " ").replace("\r", " ")
-                   if c.isprintable())[:120]
+                   if c.isprintable())[:240]
+
+
+def source_ref(report: ScanReport) -> str:
+    """Where the approved bytes came from, in a form `purser recheck` can
+    parse back: ``hf://org/name@<commit>`` for a Hub scan, else the target."""
+    hf = report.metadata.get("hf")
+    if isinstance(hf, dict) and hf.get("repo_id"):
+        ref = f"hf://{hf['repo_id']}"
+        if hf.get("resolved_revision"):
+            ref += f"@{hf['resolved_revision']}"
+        return ref
+    return report.target
+
+
+def _overrides(report: ScanReport) -> str:
+    """An origin/publisher the caller asserted for this scan, so that
+    `purser recheck` re-evaluates the policy with the same inputs."""
+    from urllib.parse import quote
+    explicit = report.metadata.get("explicit_provenance") or {}
+    return "".join(f" {k}={quote(str(explicit[k]), safe='')[:60]}"
+                   for k in ("origin", "publisher") if explicit.get(k))
 
 
 # --- backends -----------------------------------------------------------------
@@ -91,25 +122,14 @@ class FileApprovals:
     def describe(self) -> str:
         return f"file:{self.path}"
 
-    def _load(self) -> dict[str, str]:
+    def load(self) -> dict[str, str]:
+        """Approved digest -> note."""
         if not self.path.exists():
             return {}
-        out: dict[str, str] = {}
-        for line in self.path.read_text().splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            m = _HEX64.search(stripped)
-            if not m:
-                continue
-            note = ""
-            if "#" in stripped:
-                note = stripped.split("#", 1)[1].strip()
-            out[m.group(1).lower()] = note
-        return out
+        return parse_entries(self.path.read_text())
 
     def apply(self, approve: dict[str, str], revoke: set[str]) -> None:
-        current = self._load()
+        current = self.load()
         for d, note in approve.items():
             current[d] = note
         for d in revoke:
@@ -128,72 +148,28 @@ class ConfigMapApprovals:
     """
 
     def __init__(self, name: str) -> None:
+        self._cm = ConfigMapKey(
+            name,
+            env_get("APPROVALS_CONFIGMAP_KEY", "approved.txt") or "approved.txt",
+            env_get("APPROVALS_NAMESPACE", "") or None)
         self.name = name
-        self.key = env_get("APPROVALS_CONFIGMAP_KEY", "approved.txt") or "approved.txt"
-        ns = env_get("APPROVALS_NAMESPACE", "")
-        if not ns:
-            try:
-                ns = (_SA_DIR / "namespace").read_text().strip()
-            except OSError:
-                ns = "default"
-        self.namespace = ns
-        self.api_base = (env_get("K8S_API_URL", "") or
-                         "https://kubernetes.default.svc").rstrip("/")
+        self.key = self._cm.key
+        self.namespace = self._cm.namespace
 
     def describe(self) -> str:
-        return f"configmap:{self.namespace}/{self.name}[{self.key}]"
+        return self._cm.describe()
 
-    def _request(self, method: str, url: str, body: dict | None = None,
-                 content_type: str = "application/json") -> dict:
-        token = ""
-        try:
-            token = (_SA_DIR / "token").read_text().strip()
-        except OSError:
-            pass
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(url, data=data, method=method,
-                                     headers={"Accept": "application/json"})
-        if data is not None:
-            req.add_header("Content-Type", content_type)
-        if token:
-            req.add_header("Authorization", f"Bearer {token}")
-        ca = _SA_DIR / "ca.crt"
-        ctx = ssl.create_default_context(
-            cafile=str(ca)) if ca.exists() else ssl.create_default_context()
-        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:  # nosec B310
-            return json.loads(resp.read().decode() or "{}")
+    def load(self) -> dict[str, str]:
+        """Approved digest -> note."""
+        return parse_entries(self._cm.read())
 
     def apply(self, approve: dict[str, str], revoke: set[str]) -> None:
-        url = (f"{self.api_base}/api/v1/namespaces/{self.namespace}"
-               f"/configmaps/{self.name}")
-        try:
-            cm = self._request("GET", url)
-        except urllib.error.HTTPError as exc:
-            if exc.code != 404:
-                raise
-            cm = {}
-        text = ((cm.get("data") or {}).get(self.key)) or ""
-        current: dict[str, str] = {d: "" for d in parse_digests(text)}
-        # preserve existing notes where present
-        for line in text.splitlines():
-            m = _HEX64.search(line)
-            if m and "#" in line and not line.strip().startswith("#"):
-                current[m.group(1).lower()] = line.split("#", 1)[1].strip()
+        current = self.load()
         for d, note in approve.items():
             current[d] = note
         for d in revoke:
             current.pop(d, None)
-        patch = {"data": {self.key: render_digests(current)}}
-        if cm:
-            self._request("PATCH", url, patch,
-                          content_type="application/merge-patch+json")
-        else:
-            create = {"apiVersion": "v1", "kind": "ConfigMap",
-                      "metadata": {"name": self.name,
-                                   "namespace": self.namespace}, **patch}
-            self._request("POST",
-                          f"{self.api_base}/api/v1/namespaces/{self.namespace}/configmaps",
-                          create)
+        self._cm.write(render_digests(current))
 
 
 # --- recording ------------------------------------------------------------------
@@ -205,6 +181,11 @@ def auto_approve_enabled() -> bool:
 def approve_verdicts() -> set[str]:
     raw = env_get("AUTO_APPROVE_VERDICTS", "PASS") or "PASS"
     return {v.strip().upper() for v in raw.split(",") if v.strip()}
+
+
+def configured_store() -> FileApprovals | ConfigMapApprovals | None:
+    """The approvals store selected by the environment, if any."""
+    return _store()
 
 
 def _store() -> FileApprovals | ConfigMapApprovals | None:
@@ -235,7 +216,8 @@ def record_report(report: ScanReport) -> dict[str, Any] | None:
         return None
     verdict = report.verdict
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    note = _clean_note(f"{verdict.value} {report.target} policy={report.policy_name} {stamp}")
+    note = _clean_note(f"{verdict.value} {source_ref(report)} "
+                       f"policy={report.policy_name}{_overrides(report)} {stamp}")
     try:
         if verdict.value in approve_verdicts():
             store.apply({d: note for d in digests}, set())

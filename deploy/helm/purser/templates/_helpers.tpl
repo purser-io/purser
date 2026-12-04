@@ -126,3 +126,29 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ toYaml . }}
 {{- end }}
 {{- end -}}
+
+
+{{/* Env pointing a workload at the shared Hub identity ledger (if enabled). */}}
+{{- define "purser.ledgerEnv" -}}
+{{- if and .Values.hf.enabled .Values.hf.identityLedger.enabled -}}
+- name: PURSER_HUB_LEDGER_CONFIGMAP
+  value: {{ include "purser.fullname" . }}-hub-identities
+- name: PURSER_HUB_LEDGER_NAMESPACE
+  value: {{ .Release.Namespace }}
+{{- end }}
+{{- end -}}
+
+{{/* Env pointing a workload at the approved-digests ConfigMap. */}}
+{{- define "purser.approvalsStoreEnv" -}}
+- name: PURSER_APPROVALS_CONFIGMAP
+  value: {{ include "purser.fullname" . }}-admission-approved
+- name: PURSER_APPROVALS_CONFIGMAP_KEY
+  value: approved-digests.txt
+- name: PURSER_APPROVALS_NAMESPACE
+  value: {{ .Release.Namespace }}
+{{- end -}}
+
+{{/* True when some workload writes the approved-digests ConfigMap. */}}
+{{- define "purser.approvalsWriter" -}}
+{{- if and .Values.admission.enabled (or .Values.admission.autoApprove.enabled .Values.admission.recheck.enabled) -}}true{{- end -}}
+{{- end -}}

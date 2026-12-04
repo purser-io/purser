@@ -1,0 +1,43 @@
+{{- if and .Values.hf.enabled .Values.hf.identityLedger.enabled -}}
+# Shared record of which Hub repository each scanned repo id is (trust on first
+# use; see signals/hf_identity.py). No `data` is templated on purpose: Purser
+# owns the content, so `helm upgrade` never resets it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "purser.fullname" . }}-hub-identities
+  labels:
+    {{- include "purser.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hf
+  annotations:
+    helm.sh/resource-policy: keep
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "purser.fullname" . }}-hub-identities-writer
+  labels:
+    {{- include "purser.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hf
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ include "purser.fullname" . }}-hub-identities]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "purser.fullname" . }}-hub-identities-writer
+  labels:
+    {{- include "purser.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hf
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "purser.fullname" . }}-hub-identities-writer
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "purser.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

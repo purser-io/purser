@@ -1,0 +1,110 @@
+# Grows the known-bad model feed (src/purser/data/known_bad_models.txt): the
+# SHA-256 of every file the HuggingFace Hub's scanners marked `unsafe` AND a
+# scanner other than the pickle-import heuristic corroborated, with where and
+# when it was seen. The Hub deletes malicious repositories; the feed is what
+# remains, so a copy downloaded earlier can still be recognised
+# (`denylist.feed: true`, `purser recheck`).
+#
+# The Hub has no "list flagged files" query, so each run sweeps the most
+# recently modified models (scripts/harvest_known_bad.py). Entries are only
+# ever added. On new hashes the job opens a PR whose body lists every added
+# line — a human reviews what goes on a blocklist before it ships.
+# (Manual path: `make known-bad`.)
+name: Known-bad model feed refresh
+
+on:
+  schedule:
+    - cron: "30 7 * * 1"   # Mondays 07:30 UTC (after the loader-CVE refresh)
+  workflow_dispatch:
+    inputs:
+      sweep:
+        description: "How many recently modified models to check"
+        default: "3000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: known-bad-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write        # push the refresh branch
+      pull-requests: write   # open/update the PR
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Harvest from the Hub's verdicts
+        id: harvest
+        env:
+          # Optional: a read-only token raises the Hub's rate limit.
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SWEEP: ${{ inputs.sweep || '3000' }}
+        run: |
+          set -euo pipefail
+          python scripts/harvest_known_bad.py --sweep "$SWEEP" 2> harvest-report.txt || {
+            cat harvest-report.txt >&2; exit 1; }
+          tail -n 60 harvest-report.txt >&2
+          if git diff --quiet -- src/purser/data/known_bad_models.txt; then
+            echo "drift=false" >> "$GITHUB_OUTPUT"
+            echo "No new hashes."
+          else
+            echo "drift=true" >> "$GITHUB_OUTPUT"
+            git --no-pager diff --stat -- src/purser/data/known_bad_models.txt
+          fi
+
+      - name: Validate — the feed still parses and its tests pass
+        if: steps.harvest.outputs.drift == 'true'
+        run: |
+          set -euo pipefail
+          pip install --quiet -e ".[dev]"
+          pytest -q tests/test_known_bad.py
+
+      - name: Assemble PR body
+        id: body
+        if: steps.harvest.outputs.drift == 'true'
+        run: |
+          set -euo pipefail
+          {
+            echo "body<<PRBODY"
+            echo "Automated known-bad feed refresh: files the Hub's scanners marked"
+            echo "\`unsafe\`, corroborated by at least one scanner other than the"
+            echo "pickle-import heuristic."
+            echo ""
+            echo "**Review checklist:** this is a blocklist. Each added line below"
+            echo "blocks those exact bytes for every policy with \`denylist.feed: true\`."
+            echo "Spot-check a few \`+ keep\` entries on the Hub, and drop any line that"
+            echo "is a well-known legitimate file flagged in error."
+            echo ""
+            echo '```'
+            grep -E '^\s+\+ keep|^Done' harvest-report.txt | head -n 300
+            echo '```'
+            echo "PRBODY"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open / update refresh PR
+        if: steps.harvest.outputs.drift == 'true'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          # Same arrangement as loader-cve-refresh.yml: GH_PR_TOKEN opens the PR
+          # and triggers CI; with only GITHUB_TOKEN, PR creation fails visibly.
+          token: ${{ secrets.GH_PR_TOKEN || github.token }}
+          branch: known-bad-refresh
+          delete-branch: true
+          add-paths: |
+            src/purser/data/known_bad_models.txt
+          commit-message: "feat(intel): refresh the known-bad model feed"
+          signoff: true
+          title: "feat(intel): refresh the known-bad model feed"
+          labels: |
+            known-bad-feed
+            security-intel
+          body: ${{ steps.body.outputs.body }}

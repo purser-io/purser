@@ -1,0 +1,25 @@
+# Licence + lineage example: only models whose card DECLARES a permissive
+# licence, and whose declared base model (if any) comes from a publisher you
+# have vetted. Both facts are the publisher's own claims, read from the model
+# card; Purser does not verify them. On hf:// scans both are decided before
+# anything is downloaded.
+version: 1
+name: permissive-licenses
+fail_on:
+  severity: HIGH
+licenses:
+  mode: allowlist
+  list: [apache-2.0, mit, bsd-2-clause, bsd-3-clause, cc0-1.0, unlicense]
+  unknown: deny             # no licence declared => BLOCKED
+lineage:
+  mode: allowlist
+  # A fine-tune, quantisation, adapter or merge must name one of these as its
+  # base. A model that declares no base (an original) is not restricted.
+  base_models:
+    - "meta-llama/*"
+    - "mistralai/*"
+    - "google/*"
+    - "microsoft/*"
+    - "openai-community/*"
+  undeclared: allow
+rules: []

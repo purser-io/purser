@@ -23,8 +23,8 @@ spec:
     spec:
       serviceAccountName: {{ include "purser.serviceAccountName" . }}
       # The SA token is only needed (and only mounted) when auto-approval
-      # writes the approvals ConfigMap through the Kubernetes API.
-      automountServiceAccountToken: {{ and .Values.admission.enabled .Values.admission.autoApprove.enabled }}
+      # writes the approvals ConfigMap, or the shared identity ledger is on.
+      automountServiceAccountToken: {{ or (and .Values.admission.enabled .Values.admission.autoApprove.enabled) .Values.hf.identityLedger.enabled }}
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -56,6 +56,7 @@ spec:
             - name: PURSER_APPROVALS_NAMESPACE
               value: {{ .Release.Namespace }}
             {{- end }}
+            {{- include "purser.ledgerEnv" . | nindent 12 }}
             - name: PURSER_HF_ALLOWLIST
               value: {{ .Values.hf.hfAllowlist | quote }}
             {{- if .Values.hf.hfTokenSecret }}
