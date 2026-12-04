@@ -7,6 +7,8 @@ GitHub notes are generated automatically; this file is the curated summary.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
 ### Fixed
 - **Payload before a broken pickle stream is now reported.** A pickle whose
   stream was deliberately malformed *after* a dangerous call was reported only
@@ -298,6 +300,7 @@ GitHub notes are generated automatically; this file is the curated summary.
   CLI; Prometheus metrics and an audit log; optional deep-analysis companion;
   digest-pinned Wolfi container images, kustomize manifests, and a Helm chart.
 
+[0.4.0]: https://github.com/purser-io/purser/releases/tag/v0.4.0
 [0.3.0]: https://github.com/purser-io/purser/releases/tag/v0.3.0
 [0.2.1]: https://github.com/purser-io/purser/releases/tag/v0.2.1
 [0.2.0]: https://github.com/purser-io/purser/releases/tag/v0.2.0
