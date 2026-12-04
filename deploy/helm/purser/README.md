@@ -82,6 +82,8 @@ liveness/readiness/startup probes on `/healthz`.
 | `admission.enabled` | `false` | ValidatingAdmissionWebhook: require image-digest pinning + approved-model digests at deploy time |
 | `admission.approvedDigests` | `[]` | SHA-256s of models that passed a scan (a declared model must be listed) |
 | `admission.autoApprove.enabled` | `false` | scan verdicts populate the approved list automatically (PASS approves, FAIL/BLOCKED revokes); mounts the SA token + adds a Role scoped to the one approvals ConfigMap |
+| `admission.recheck.enabled` | `false` | CronJob running `purser recheck` over the approved list: revokes digests that no longer stand (flagged upstream since, denylisted, blocked by current policy). `admission.recheck.revoke=false` reports only |
+| `hf.identityLedger.enabled` | `false` | keep the namespace-reuse record in a ConfigMap shared by all replicas instead of a per-pod file |
 | `admission.failurePolicy` | `Fail` | `Ignore` to fail-open at the API-server level |
 
 See [`values.yaml`](values.yaml) for the fully-documented set; `values.schema.json`
@@ -121,6 +123,37 @@ pods and adds a namespaced Role limited to that one ConfigMap. This makes the
 scanner an *approval authority* — leave it off where a human review step is
 the point (see `SECURITY.md`, trust boundary 6), and tune which verdicts
 approve with `admission.autoApprove.verdicts`.
+
+**Keeping approvals honest (`admission.recheck.enabled=true`).** An approval
+records what was true when the model was scanned. The recheck CronJob (default
+03:17 daily) re-evaluates every approved digest against the policy's known-bad
+hashes and, for digests approved from a Hugging Face scan, against the Hub's
+*current* scan verdicts for that exact commit. It downloads no model and uses
+the core image. Digests that would no longer be approved are removed from the
+ConfigMap, so the webhook stops admitting them.
+
+The Job exits non-zero when it revoked something (or, with
+`admission.recheck.revoke=false`, would have), so a failed
+`<release>-recheck-*` Job is the signal. With `metrics.prometheusRule.enabled`
+the chart adds a `PurserRecheckFailed` alert on it (needs kube-state-metrics);
+the Job's log is the JSON result, and with `audit.mode` set an
+`approval_recheck` audit record is written too. Sources that are gone or
+unreachable are reported as `attention` and never revoked automatically.
+
+It needs egress to the Hub and to the Kubernetes API (add both to
+`networkPolicy.extraEgress` if you enable the NetworkPolicy), and reuses the
+Role that auto-approval uses.
+
+**Shared identity record (`hf.identityLedger.enabled=true`).** Purser detects a
+re-registered Hub namespace by comparing a repository with the record it made
+the first time that repo id was scanned. Without this setting the record is a
+file inside each HF worker pod: replicas do not share it and a restart erases
+it, so the check is effectively off in a cluster. With it, the record lives in
+the `<release>-hub-identities` ConfigMap (kept on uninstall; about 3,000
+repositories fit in the 1 MiB limit). The chart mounts the ServiceAccount token
+on the HF worker and adds a Role limited to that ConfigMap. Reset a record with
+`purser hub-identities --forget org/model` from a pod that has the same
+environment.
 
 ## Upgrade / uninstall
 

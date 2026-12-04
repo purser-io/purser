@@ -482,6 +482,7 @@ curl -H "X-API-Key: $PURSER_API_KEY" \
 | `PURSER_HF_PREFLIGHT` | `1` | `0` disables the [pre-download decision](#hub-scans-pinned-decided-early-re-checked): every Hub scan downloads the repo even when its metadata already fails the policy. The revision is still resolved and pinned. |
 | `PURSER_HF_REQUIRE_PINNED` | `0` | `1` reports a Hub scan of a moving ref (`main`, a branch, a tag) as a LOW `HF_REVISION_UNPINNED` finding; add `rules: [{id: HF_REVISION_UNPINNED, action: deny}]` to block it. |
 | `PURSER_HUB_LEDGER` | `~/.purser/hub_identities.json` | Where repository identities are remembered for namespace-reuse detection. Point at persistent storage in a container; `off` disables the record (and the check). |
+| `PURSER_HUB_LEDGER_CONFIGMAP` | *(unset)* | In-cluster alternative: name of a ConfigMap holding the record, shared by every replica (Helm `hf.identityLedger.enabled` wires this + RBAC). Also: `_KEY` (default `hub_identities.json`), `_NAMESPACE`. |
 | `PURSER_ENABLE_DEEP` | `0` | Must be `1`/`true` to run the deep-analysis companion (see below). |
 | `PURSER_DEEP_URL` | *(empty)* | Base URL of the `purser-deep` service. If enabled but empty, the core runs the analyzers in-process when the package is importable. |
 | `PURSER_SIGNALS` | `1` | Disables all [signal sources](#signal-sources-upstream-intelligence) when falsy (`0`/`false`/`no`/`off`). Network-using built-ins run only on hub-fetched scans; the offline `loader-cves` source runs on every scan; third-party plugins decide their own applicability. |
@@ -807,7 +808,11 @@ source as well.
 
 Without `--store` it uses the store auto-approval writes to
 (`PURSER_APPROVALS_PATH` or `PURSER_APPROVALS_CONFIGMAP`), so the same command
-works as a scheduled job next to the admission webhook. Approvals recorded
+works as a scheduled job next to the admission webhook. The Helm chart ships
+that job (`admission.recheck.enabled=true`) with a `PurserRecheckFailed`
+alert, and can keep the identity record in a shared ConfigMap
+(`hf.identityLedger.enabled=true`); see the
+[chart README](deploy/helm/purser/README.md#admission-webhook-deploy-time-enforcement). Approvals recorded
 before this feature carry no commit and are checked against the repository's
 current default branch.
 

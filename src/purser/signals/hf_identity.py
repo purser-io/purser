@@ -23,7 +23,8 @@ Findings:
 Namespace reuse is detected trust-on-first-use: the first scan of a repo id
 records the Hub's repository object id and creation time in a small local
 ledger (``~/.purser/hub_identities.json``; ``PURSER_HUB_LEDGER`` overrides,
-``PURSER_HUB_LEDGER=off`` disables). A later scan that sees a *different*
+``PURSER_HUB_LEDGER=off`` disables; ``PURSER_HUB_LEDGER_CONFIGMAP`` keeps it
+in a ConfigMap so replicas share it and it survives restarts). A later scan that sees a *different*
 repository behind the same id raises the finding, and keeps raising it until
 an operator accepts the new identity (`purser hub-identities --forget ID`).
 A first scan therefore proves nothing about history — it only starts the
@@ -46,6 +47,7 @@ from typing import Any
 from purser.core.env import env_get
 from purser.core.findings import Finding, Severity
 from purser.core.hub import HubRepoInfo
+from purser.core.k8s import ConfigMapKey
 from purser.signals import SignalContext
 
 _TRUTHY = ("1", "true", "yes", "on")
@@ -58,25 +60,17 @@ def require_pinned() -> bool:
 
 # --- ledger ---------------------------------------------------------------------
 
-def ledger_path() -> Path | None:
-    """Where repo identities are remembered; None when the ledger is off."""
-    raw = (env_get("HUB_LEDGER", "") or "").strip()
-    if raw.lower() in _OFF and raw:
-        return None
-    if raw:
-        return Path(raw)
-    base = env_get("INTEL_DIR", "")
-    root = Path(base) if base else Path.home() / ".purser"
-    return root / "hub_identities.json"
+LEDGER_KEY = "hub_identities.json"
 
 
-def load_ledger(path: Path | None = None) -> dict[str, dict[str, Any]]:
-    path = path or ledger_path()
-    if path is None:
-        return {}
+def _dump(repos: dict[str, dict[str, Any]]) -> str:
+    return json.dumps({"version": 1, "repos": repos}, indent=2, sort_keys=True)
+
+
+def _parse(text: str) -> dict[str, dict[str, Any]]:
     try:
-        doc = json.loads(path.read_text())
-    except (OSError, ValueError):
+        doc = json.loads(text) if text.strip() else {}
+    except ValueError:
         return {}
     repos = doc.get("repos") if isinstance(doc, dict) else None
     if not isinstance(repos, dict):
@@ -84,36 +78,111 @@ def load_ledger(path: Path | None = None) -> dict[str, dict[str, Any]]:
     return {str(k): v for k, v in repos.items() if isinstance(v, dict)}
 
 
-def save_ledger(repos: dict[str, dict[str, Any]], path: Path | None = None) -> bool:
-    """Atomic rewrite. Returns False (never raises) when the ledger cannot be
-    written — a read-only filesystem must not break a scan."""
-    path = path or ledger_path()
-    if path is None:
-        return False
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".")
-        with os.fdopen(fd, "w") as fh:
-            json.dump({"version": 1, "repos": repos}, fh, indent=2, sort_keys=True)
-        os.replace(tmp, path)
-        return True
-    except OSError:
-        return False
+class FileLedger:
+    """The ledger as a local JSON file. Fine for a workstation or one CI
+    runner with a persistent home; lost with the pod in a cluster."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def describe(self) -> str:
+        return str(self.path)
+
+    def load(self) -> dict[str, dict[str, Any]]:
+        try:
+            return _parse(self.path.read_text())
+        except OSError:
+            return {}
+
+    def save(self, repos: dict[str, dict[str, Any]]) -> bool:
+        """Atomic rewrite. False (never raises) when it cannot be written —
+        a read-only filesystem must not break a scan."""
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=str(self.path.parent),
+                                       prefix=self.path.name + ".")
+            with os.fdopen(fd, "w") as fh:
+                fh.write(_dump(repos))
+            os.replace(tmp, self.path)
+            return True
+        except OSError:
+            return False
+
+
+class ConfigMapLedger:
+    """The ledger in one key of a ConfigMap, so every replica and every
+    scheduled job shares one record and it survives restarts.
+
+    Read-modify-write without locking: two replicas recording at the same
+    moment can drop one first-sighting, which is then simply recorded on the
+    next scan. A recorded identity is never overwritten by a mismatch, so a
+    lost write cannot hide a takeover that was already on record.
+    """
+
+    def __init__(self, name: str) -> None:
+        self._cm = ConfigMapKey(
+            name,
+            env_get("HUB_LEDGER_CONFIGMAP_KEY", LEDGER_KEY) or LEDGER_KEY,
+            env_get("HUB_LEDGER_NAMESPACE", "") or None)
+
+    def describe(self) -> str:
+        return self._cm.describe()
+
+    def load(self) -> dict[str, dict[str, Any]]:
+        try:
+            return _parse(self._cm.read())
+        except Exception:
+            return {}
+
+    def save(self, repos: dict[str, dict[str, Any]]) -> bool:
+        try:
+            self._cm.write(_dump(repos))
+            return True
+        except Exception:
+            return False
+
+
+def ledger() -> FileLedger | ConfigMapLedger | None:
+    """The configured ledger, or None when it is switched off.
+
+    ``PURSER_HUB_LEDGER_CONFIGMAP=<name>`` selects the in-cluster backend;
+    otherwise ``PURSER_HUB_LEDGER`` is a file path (``off`` disables), default
+    ``~/.purser/hub_identities.json``.
+    """
+    raw = (env_get("HUB_LEDGER", "") or "").strip()
+    if raw and raw.lower() in _OFF:
+        return None
+    cm = (env_get("HUB_LEDGER_CONFIGMAP", "") or "").strip()
+    if cm:
+        return ConfigMapLedger(cm)
+    if raw:
+        return FileLedger(Path(raw))
+    base = env_get("INTEL_DIR", "")
+    root = Path(base) if base else Path.home() / ".purser"
+    return FileLedger(root / LEDGER_KEY)
+
+
+def load_ledger() -> dict[str, dict[str, Any]]:
+    backend = ledger()
+    return backend.load() if backend else {}
 
 
 def ledger_key(endpoint: str, repo_id: str) -> str:
     return f"{endpoint.rstrip('/')}|{repo_id.lower()}"
 
 
-def forget(repo_id: str, path: Path | None = None) -> int:
+def forget(repo_id: str) -> int:
     """Drop every ledger entry for a repo id (any endpoint). Returns the count."""
-    repos = load_ledger(path)
+    backend = ledger()
+    if backend is None:
+        return 0
+    repos = backend.load()
     wanted = repo_id.lower()
     doomed = [k for k in repos if k.split("|", 1)[-1] == wanted]
     for k in doomed:
         del repos[k]
     if doomed:
-        save_ledger(repos, path)
+        backend.save(repos)
     return len(doomed)
 
 
@@ -180,10 +249,10 @@ class HFIdentitySource:
         return findings
 
     def _check_ledger(self, info: HubRepoInfo, scanner: str) -> list[Finding]:
-        path = ledger_path()
-        if path is None or not (info.oid or info.created_at):
+        backend = ledger()
+        if backend is None or not (info.oid or info.created_at):
             return []
-        repos = load_ledger(path)
+        repos = backend.load()
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         findings: list[Finding] = []
         changed = False
@@ -232,6 +301,6 @@ class HFIdentitySource:
                     },
                 ))
         if changed:
-            save_ledger(repos, path)
+            backend.save(repos)
         # One finding is enough when both ids disagree with the same record.
         return findings[:1]

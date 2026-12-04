@@ -65,6 +65,14 @@ GitHub notes are generated automatically; this file is the curated summary.
   re-scans too). Reports `ok` / `revoke` / `attention` / `unverified`; exits
   1 when anything would be revoked; `--revoke` removes those digests from
   the approvals store (file or ConfigMap backend).
+- **Recheck and the identity record now work in a cluster.** Helm
+  `admission.recheck.enabled` adds a CronJob that runs `purser recheck`
+  against the approvals ConfigMap (revoking by default; a failed Job means
+  something was revoked or the run errored) plus a `PurserRecheckFailed`
+  alert. `PURSER_HUB_LEDGER_CONFIGMAP` (Helm `hf.identityLedger.enabled`)
+  keeps the namespace-reuse record in a ConfigMap shared by every replica
+  instead of a per-pod file. `purser recheck` also writes an
+  `approval_recheck` audit record when `PURSER_AUDIT` is set.
 - **Roadmap: "Beyond the Hub"** — the eight-item plan for adding value on top
   of what Hugging Face provides, with items 1–3 shipped here.
 - **Docs: "Hugging Face already scans models. Why would we need Purser?"**

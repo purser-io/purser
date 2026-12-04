@@ -1,0 +1,98 @@
+{{- if and .Values.admission.enabled .Values.admission.recheck.enabled -}}
+{{- $tokenSecret := .Values.admission.recheck.hfTokenSecret | default .Values.hf.hfTokenSecret -}}
+# Scheduled `purser recheck`: do the approved digests still stand today?
+# Exit 1 (Job failed) means something was revoked, would be revoked, or the
+# run errored — all of which a human should look at. backoffLimit 0: a retry
+# would only repeat the same answer.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "purser.fullname" . }}-recheck
+  labels:
+    {{- include "purser.labels" . | nindent 4 }}
+    app.kubernetes.io/component: recheck
+spec:
+  schedule: {{ .Values.admission.recheck.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ .Values.admission.recheck.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.admission.recheck.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            {{- include "purser.labels" . | nindent 12 }}
+            app.kubernetes.io/component: recheck
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "purser.serviceAccountName" . }}
+          automountServiceAccountToken: true
+          {{- with .Values.image.pullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          containers:
+            - name: recheck
+              image: {{ include "purser.image" (dict "repo" (.Values.admission.image.repository | default .Values.image.repository) "tag" (.Values.admission.image.tag | default .Values.image.tag) "root" $) }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              securityContext:
+                {{- toYaml .Values.securityContext | nindent 16 }}
+              command: ["/venv/bin/purser", "recheck", "--format", "json"]
+              args:
+                - --policy
+                - /policies/policy.yaml
+                {{- if .Values.admission.recheck.revoke }}
+                - --revoke
+                {{- end }}
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: PURSER_AUDIT
+                  value: {{ .Values.audit.mode | quote }}
+                - name: PURSER_SYSLOG_ADDRESS
+                  value: {{ .Values.audit.syslogAddress | quote }}
+                - name: PURSER_SYSLOG_FACILITY
+                  value: {{ .Values.audit.syslogFacility | quote }}
+                {{- if .Values.policy.origins }}
+                - name: PURSER_ORIGINS
+                  value: /policies/origins.yaml
+                {{- end }}
+                {{- include "purser.approvalsStoreEnv" . | nindent 16 }}
+                {{- include "purser.ledgerEnv" . | nindent 16 }}
+                {{- if $tokenSecret }}
+                - name: HF_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $tokenSecret }}
+                      key: HF_TOKEN
+                {{- end }}
+                {{- with .Values.config.extraEnv }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              resources:
+                {{- toYaml .Values.admission.recheck.resources | nindent 16 }}
+              volumeMounts:
+                - name: policy
+                  mountPath: /policies
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: policy
+              configMap:
+                name: {{ .Values.policy.existingConfigMap | default (printf "%s-policy" (include "purser.fullname" .)) }}
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

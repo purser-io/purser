@@ -30,24 +30,19 @@ break a scan — and every action is reported in the scan's
 
 from __future__ import annotations
 
-import json
 import logging
 import re
-import ssl
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from purser.core.env import env_get
 from purser.core.findings import ScanReport, Verdict
+from purser.core.k8s import ConfigMapKey
 
 _log = logging.getLogger("purser.approvals")
 
 _HEX64 = re.compile(r"(?:sha256:)?([a-fA-F0-9]{64})")
-
-_SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 
 _REVOKE_VERDICTS = {Verdict.FAIL, Verdict.BLOCKED}
 
@@ -144,77 +139,28 @@ class ConfigMapApprovals:
     """
 
     def __init__(self, name: str) -> None:
+        self._cm = ConfigMapKey(
+            name,
+            env_get("APPROVALS_CONFIGMAP_KEY", "approved.txt") or "approved.txt",
+            env_get("APPROVALS_NAMESPACE", "") or None)
         self.name = name
-        self.key = env_get("APPROVALS_CONFIGMAP_KEY", "approved.txt") or "approved.txt"
-        ns = env_get("APPROVALS_NAMESPACE", "")
-        if not ns:
-            try:
-                ns = (_SA_DIR / "namespace").read_text().strip()
-            except OSError:
-                ns = "default"
-        self.namespace = ns
-        self.api_base = (env_get("K8S_API_URL", "") or
-                         "https://kubernetes.default.svc").rstrip("/")
+        self.key = self._cm.key
+        self.namespace = self._cm.namespace
 
     def describe(self) -> str:
-        return f"configmap:{self.namespace}/{self.name}[{self.key}]"
-
-    def _request(self, method: str, url: str, body: dict | None = None,
-                 content_type: str = "application/json") -> dict:
-        token = ""
-        try:
-            token = (_SA_DIR / "token").read_text().strip()
-        except OSError:
-            pass
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(url, data=data, method=method,
-                                     headers={"Accept": "application/json"})
-        if data is not None:
-            req.add_header("Content-Type", content_type)
-        if token:
-            req.add_header("Authorization", f"Bearer {token}")
-        ca = _SA_DIR / "ca.crt"
-        ctx = ssl.create_default_context(
-            cafile=str(ca)) if ca.exists() else ssl.create_default_context()
-        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:  # nosec B310
-            return json.loads(resp.read().decode() or "{}")
-
-    def _url(self) -> str:
-        return (f"{self.api_base}/api/v1/namespaces/{self.namespace}"
-                f"/configmaps/{self.name}")
-
-    def _get(self) -> dict:
-        try:
-            return self._request("GET", self._url())
-        except urllib.error.HTTPError as exc:
-            if exc.code != 404:
-                raise
-            return {}
+        return self._cm.describe()
 
     def load(self) -> dict[str, str]:
         """Approved digest -> note."""
-        cm = self._get()
-        return parse_entries(((cm.get("data") or {}).get(self.key)) or "")
+        return parse_entries(self._cm.read())
 
     def apply(self, approve: dict[str, str], revoke: set[str]) -> None:
-        url = self._url()
-        cm = self._get()
-        current = parse_entries(((cm.get("data") or {}).get(self.key)) or "")
+        current = self.load()
         for d, note in approve.items():
             current[d] = note
         for d in revoke:
             current.pop(d, None)
-        patch = {"data": {self.key: render_digests(current)}}
-        if cm:
-            self._request("PATCH", url, patch,
-                          content_type="application/merge-patch+json")
-        else:
-            create = {"apiVersion": "v1", "kind": "ConfigMap",
-                      "metadata": {"name": self.name,
-                                   "namespace": self.namespace}, **patch}
-            self._request("POST",
-                          f"{self.api_base}/api/v1/namespaces/{self.namespace}/configmaps",
-                          create)
+        self._cm.write(render_digests(current))
 
 
 # --- recording ------------------------------------------------------------------

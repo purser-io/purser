@@ -514,3 +514,78 @@ def test_cli_recheck_without_a_store_is_an_error(monkeypatch):
     monkeypatch.delenv("PURSER_APPROVALS_PATH", raising=False)
     monkeypatch.delenv("PURSER_APPROVALS_CONFIGMAP", raising=False)
     assert runner.invoke(app, ["recheck"]).exit_code == 3
+
+
+# -- shared (ConfigMap) identity ledger -------------------------------------------
+
+class FakeConfigMapApi:
+    """ConfigMap GET/PATCH/POST double; everything else goes to `hub`."""
+
+    def __init__(self, monkeypatch, hub: FakeHub, existing: dict | None = None):
+        self.cm = existing
+        self.methods: list[str] = []
+        self.hub = hub
+        monkeypatch.setattr("urllib.request.urlopen", self)
+
+    def __call__(self, req, timeout=0, context=None, **_):
+        if "/configmaps" not in req.full_url:
+            return self.hub(req, timeout=timeout)
+        method = req.get_method()
+        self.methods.append(method)
+        if method == "GET":
+            if self.cm is None:
+                raise urllib.error.HTTPError(req.full_url, 404, "nf", {}, io.BytesIO())
+            return FakeResponse(self.cm)
+        payload = json.loads(req.data.decode())
+        if method == "PATCH":
+            self.cm.setdefault("data", {}).update(payload["data"])
+        else:
+            self.cm = payload
+        return FakeResponse(self.cm)
+
+
+def test_configmap_ledger_is_shared_and_catches_reuse(monkeypatch, downloads):
+    monkeypatch.setenv("PURSER_HUB_LEDGER_CONFIGMAP", "purser-hub-identities")
+    monkeypatch.setenv("PURSER_HUB_LEDGER_NAMESPACE", "purser")
+    hubapi = FakeHub(monkeypatch, {REPO: body()})
+    k8s = FakeConfigMapApi(monkeypatch, hubapi,
+                           existing={"metadata": {"name": "purser-hub-identities"}})
+    hubscan.scan_hub_repo(REPO)
+    stored = json.loads(k8s.cm["data"]["hub_identities.json"])
+    assert stored["repos"][hf_identity.ledger_key(hub.DEFAULT_ENDPOINT, REPO)]["oid"] == "oid-1"
+    assert "PATCH" in k8s.methods
+    assert hf_identity.ledger().describe() == (
+        "configmap:purser/purser-hub-identities[hub_identities.json]")
+    # "Another replica" (same ConfigMap, no local state) sees the takeover.
+    hubapi.repos[REPO] = body(oid="oid-2", created="2026-12-01T00:00:00.000Z")
+    assert "HF_NAMESPACE_REUSED" in rules(hubscan.scan_hub_repo(REPO))
+
+
+def test_configmap_ledger_outage_never_breaks_a_scan(monkeypatch, downloads):
+    monkeypatch.setenv("PURSER_HUB_LEDGER_CONFIGMAP", "purser-hub-identities")
+    hubapi = FakeHub(monkeypatch, {REPO: body()})
+
+    def flaky(req, timeout=0, context=None, **_):
+        if "/configmaps" in req.full_url:
+            raise urllib.error.URLError("api server unreachable")
+        return hubapi(req, timeout=timeout)
+
+    monkeypatch.setattr("urllib.request.urlopen", flaky)
+    assert hubscan.scan_hub_repo(REPO).verdict == Verdict.PASS
+
+
+def test_recheck_writes_an_audit_event(monkeypatch, tmp_path, capsys):
+    from purser.core import audit
+
+    FakeHub(monkeypatch, {"bad/model": body(
+        repo="bad/model", issues=[{"path": "evil.pkl", "level": "unsafe"}])})
+    store = store_with(tmp_path, {D_BAD: f"PASS hf://bad/model@{SHA_A} policy=p"})
+    monkeypatch.setenv("PURSER_AUDIT", "stdout")
+    monkeypatch.setattr(audit, "_current_mode", None)
+    result = runner.invoke(app, ["recheck", "--store", str(store.path),
+                                 "--format", "json"])
+    assert result.exit_code == 1
+    events = [json.loads(line) for line in (result.stderr + capsys.readouterr().err).splitlines()
+              if line.startswith("{") and '"event"' in line]
+    assert events and events[0]["event"] == "approval_recheck"
+    assert events[0]["revoke"] == [D_BAD]

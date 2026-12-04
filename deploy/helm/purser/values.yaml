@@ -233,6 +233,25 @@ admission:
   autoApprove:
     enabled: false
     verdicts: "PASS"          # comma-separated verdicts that approve, e.g. "PASS,WARN"
+  # Re-check approvals on a schedule. An approval is a point-in-time decision;
+  # this CronJob runs `purser recheck` over the approved-digests ConfigMap and
+  # re-evaluates the policy against the Hub's *current* scan verdicts for the
+  # commit each digest was approved from, plus the policy's known-bad hashes.
+  # No model is downloaded. The Job FAILS (exit 1) when anything was — or, with
+  # revoke=false, would be — revoked, so a failed recheck Job is the signal
+  # (see the PurserRecheckFailed alert under metrics.prometheusRule).
+  # Needs egress to the Hub and to the Kubernetes API; with
+  # networkPolicy.enabled add both via networkPolicy.extraEgress.
+  recheck:
+    enabled: false
+    schedule: "17 3 * * *"
+    revoke: true              # false = report only (nothing is removed)
+    hfTokenSecret: ""         # defaults to hf.hfTokenSecret (key HF_TOKEN)
+    successfulJobsHistoryLimit: 1
+    failedJobsHistoryLimit: 3
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { cpu: 500m, memory: 512Mi }
   # Which objects to validate (default: Pods). Point at controllers instead if
   # you prefer template-level enforcement.
   rules:
@@ -261,6 +280,15 @@ hf:
   replicaCount: 1
   hfAllowlist: ""             # comma-separated org/ prefixes; empty = any
   hfTokenSecret: ""          # Secret name containing key HF_TOKEN (private repos; also authenticates upstream scan-verdict lookups)
+  # Namespace-reuse detection (HF_NAMESPACE_REUSED) compares each repository
+  # with the record made the first time it was scanned. By default that record
+  # is a file inside the pod: every replica keeps its own and loses it on
+  # restart. Enable this to keep it in a ConfigMap shared by all replicas (and
+  # the recheck CronJob). Mounts the ServiceAccount token on the HF worker and
+  # adds a namespaced Role limited to that one ConfigMap. ConfigMaps cap at
+  # 1 MiB — roughly 3,000 recorded repositories.
+  identityLedger:
+    enabled: false
   resources:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { cpu: "2", memory: 4Gi }

@@ -93,3 +93,17 @@ def record_scan(report: ScanReport) -> None:
     except Exception:
         # auditing must never break a scan
         pass
+
+
+def record_event(event: str, fields: dict) -> None:
+    """Emit a non-scan audit record (e.g. an approvals re-check). Never raises."""
+    mode = _mode()
+    if mode not in ("stdout", "syslog"):
+        return
+    try:
+        _configure(mode)
+        record = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  "event": event, **fields}
+        _logger.info(json.dumps(record, separators=(",", ":")))
+    except Exception:
+        pass

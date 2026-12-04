@@ -104,7 +104,9 @@ jobs:
             --set podDisruptionBudget.enabled=true \
             --set metrics.serviceMonitor.enabled=true \
             --set metrics.prometheusRule.enabled=true \
-            --set admission.enabled=true > /dev/null
+            --set admission.enabled=true \
+            --set admission.recheck.enabled=true \
+            --set hf.identityLedger.enabled=true > /dev/null
 
   docker:
     name: docker build (${{ matrix.name }})

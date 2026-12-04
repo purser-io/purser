@@ -159,15 +159,17 @@ Deliberately **not** on this list: deeper detection for its own sake (the Hub
 already runs four scanners, and Purser ingests their verdicts) and behavioural
 evaluation of weights (neither side can do that statically).
 
-**Follow-ups left open by items 1–3:**
+**Follow-ups to items 1–3:**
 
-- **Scheduled recheck in the Helm chart.** `purser recheck --revoke` is a CLI
-  command today; a `CronJob` template next to the admission webhook (reusing
-  the approvals ConfigMap Role) would make it turnkey in-cluster.
-- **A shared, persistent identity ledger.** The ledger is a local file. API
-  replicas each keep their own, and lose it at restart unless
-  `PURSER_HUB_LEDGER` points at a volume. A ConfigMap backend like the
-  approvals store's would fix both.
+- **Scheduled recheck in the Helm chart — SHIPPED.** `admission.recheck.enabled`
+  adds a CronJob running `purser recheck --revoke` against the approvals
+  ConfigMap, reusing the approvals Role, with a `PurserRecheckFailed` alert
+  (kube-state-metrics) and an `approval_recheck` audit record.
+- **A shared, persistent identity ledger — SHIPPED.**
+  `PURSER_HUB_LEDGER_CONFIGMAP` / Helm `hf.identityLedger.enabled` keep the
+  record in a ConfigMap shared by every replica and the recheck job. Remaining:
+  pruning or sharding once a deployment approaches the 1 MiB ConfigMap limit
+  (about 3,000 repositories).
 - **Sources for non-Hub approvals.** `recheck` can only re-evaluate approvals
   that came from a Hub scan; local and uploaded files get the hash-denylist
   check only. Depends on item 6.
@@ -175,8 +177,9 @@ evaluation of weights (neither side can do that statically).
   rejected for now: small files (configs, bundled Python) are plain git blobs
   with no SHA-256 in the listing, so a listing cannot prove a repo is entirely
   approved content. Revisit with the scan cache in item 6.
-- **Notification.** `recheck` exits 1 and writes JSON; wiring that to an
-  alert (a metric and a `PrometheusRule`) is not done.
+- **Recheck metrics from Purser itself.** The alert relies on
+  kube-state-metrics seeing a failed Job. A long-running service that runs
+  the re-check and exports its own counters would remove that dependency.
 
 *(Real-world validation + published benchmark — formerly #1 — is now complete:
 the Phase-1 known-answer harness, Phase-2 peer comparison (`compare.py`), Phase-3

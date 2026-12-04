@@ -213,7 +213,19 @@
         "approvedDigests": { "type": "array" },
         "rules": { "type": "array" },
         "namespaceSelector": { "type": "object" },
-        "objectSelector": { "type": "object" }
+        "objectSelector": { "type": "object" },
+        "recheck": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "schedule": { "type": "string", "minLength": 9 },
+            "revoke": { "type": "boolean" },
+            "hfTokenSecret": { "type": "string" },
+            "successfulJobsHistoryLimit": { "type": "integer", "minimum": 0 },
+            "failedJobsHistoryLimit": { "type": "integer", "minimum": 0 },
+            "resources": { "type": "object" }
+          }
+        }
       }
     },
     "hf": {
@@ -221,6 +233,12 @@
       "properties": {
         "enabled": {
           "type": "boolean"
+        },
+        "identityLedger": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
         }
       }
     },

@@ -398,6 +398,14 @@ def recheck(
     except Exception as exc:
         console.print(f"[bold red]Recheck failed:[/] {exc}")
         raise typer.Exit(3)
+    from purser.core import audit
+    audit.record_event("approval_recheck", {
+        "store": result.store, "policy": result.policy,
+        "counts": result.to_dict()["counts"],
+        "revocations_applied": result.applied,
+        "revoke": sorted(result.revocable)[:200],
+        "attention": [i.digest for i in result.with_status(rc.ATTENTION)][:200],
+    })
 
     doc = result.to_dict()
     if output:
@@ -447,17 +455,17 @@ def hub_identities(
     HF_NAMESPACE_REUSED until the record is reset here."""
     from purser.signals import hf_identity
 
-    path = hf_identity.ledger_path()
-    if path is None:
+    backend = hf_identity.ledger()
+    if backend is None:
         console.print("[yellow]The identity ledger is disabled "
                       "(PURSER_HUB_LEDGER=off).[/]")
         raise typer.Exit(1)
     if forget:
-        n = hf_identity.forget(forget, path)
-        console.print(f"Forgot {n} record(s) for {forget} in {path}")
+        n = hf_identity.forget(forget)
+        console.print(f"Forgot {n} record(s) for {forget} in {backend.describe()}")
         raise typer.Exit(0 if n else 1)
-    repos = hf_identity.load_ledger(path)
-    console.print(f"[bold]Ledger:[/] {path}")
+    repos = backend.load()
+    console.print(f"[bold]Ledger:[/] {backend.describe()}")
     if not repos:
         console.print("No repositories recorded yet.")
         return
