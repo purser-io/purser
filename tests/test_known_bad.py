@@ -32,6 +32,7 @@ def _load(name):
 harvest = _load("harvest_known_bad")
 
 LFS_A = "a" * 64
+VENDORED = intel.parse_known_bad(intel.vendored_known_bad())
 COMMIT = "c" * 40
 
 
@@ -177,12 +178,23 @@ def test_update_installs_a_valid_feed_and_keeps_the_old_one_on_garbage(monkeypat
                         FakeHTTP("<html>oops</html>").urlopen)
     with pytest.raises(ValueError):
         intel.update_known_bad()
-    assert intel.known_bad_entries() == {LFS_A: "x"}
+    assert intel.known_bad_entries()[LFS_A] == "x"
 
 
 def test_unreadable_feed_contributes_nothing(monkeypatch, tmp_path):
     monkeypatch.setenv("PURSER_KNOWN_BAD", str(tmp_path / "missing.txt"))
-    assert intel.known_bad_entries() == {}
+    assert intel.known_bad_entries() == VENDORED
+
+
+def test_a_fetched_feed_adds_to_the_vendored_one_and_cannot_remove_from_it(
+        monkeypatch, tmp_path):
+    assert VENDORED, "the vendored feed ships at least its test fixtures"
+    empty = tmp_path / "feed.txt"
+    empty.write_text(intel.KNOWN_BAD_HEADER + "\n")
+    monkeypatch.setenv("PURSER_KNOWN_BAD", str(empty))
+    assert intel.known_bad_entries() == VENDORED
+    empty.write_text(f"{intel.KNOWN_BAD_HEADER}\nsha256:{LFS_A}  # extra\n")
+    assert intel.known_bad_entries() == {**VENDORED, LFS_A: "extra"}
 
 
 # -- policy ---------------------------------------------------------------------

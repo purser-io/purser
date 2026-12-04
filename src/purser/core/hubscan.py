@@ -32,6 +32,7 @@ on a model you already know is blocked.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import shutil
 import tempfile
@@ -44,7 +45,7 @@ from purser.core import atlas, audit, card, compliance, metrics
 from purser.core.env import env_get
 from purser.core.findings import NOT_DOWNLOADED, FileResult, ScanReport, Verdict
 from purser.core.hf import download_repo
-from purser.core.hub import HubError, HubRepoInfo, fetch_repo_info
+from purser.core.hub import HubError, HubRepoInfo, fetch_repo_info, valid_repo_id
 from purser.core.policy import Policy
 from purser.core.provenance import resolve as resolve_provenance
 from purser.core.scanner import scan_target
@@ -59,6 +60,17 @@ _PROVENANCE_NAMES = {"model.sig", "model.sigstore.json", "model.sigstore",
 _PROVENANCE_SUFFIXES = (".sig", ".sigstore.json", ".sigstore", ".provenance.yaml")
 
 DECISIVE = (Verdict.BLOCKED, Verdict.FAIL)
+
+# "A signal could not be gathered" is a gap in coverage, not evidence about
+# the model. A strict policy may fail a scan on it, but it must never end a
+# scan early or revoke an approval: a Hub outage would otherwise do both.
+_COVERAGE_GAP = "SIGNAL_UNAVAILABLE"
+
+
+def decided(report: ScanReport) -> bool:
+    """True when a metadata-only report settles the matter: the verdict is
+    `FAIL`/`BLOCKED` and would be without any coverage-gap finding."""
+    return bool((report.metadata.get("preflight") or {}).get("decided"))
 
 
 def preflight_enabled() -> bool:
@@ -97,7 +109,8 @@ def preflight_report(info: HubRepoInfo, policy: Policy, *,
     """Evaluate the policy over Hub metadata alone. Downloads nothing.
 
     The returned verdict is authoritative only when it is `BLOCKED` or
-    `FAIL`; anything else means the content still has to be scanned.
+    `FAIL` *and* `decided(report)` is true; anything else means the content
+    still has to be scanned.
     """
     started = time.monotonic()
     report = ScanReport(
@@ -114,6 +127,7 @@ def preflight_report(info: HubRepoInfo, policy: Policy, *,
     report.publisher = prov.publisher
     report.provenance_verified = False
     report.metadata["provenance_source"] = prov.source
+    _note_overrides(report, origin, publisher)
     report.metadata["signature_status"] = "undetermined" if sidecar else "unsigned"
     report.metadata["sigstore_status"] = "undetermined" if sidecar else "unsigned"
 
@@ -128,17 +142,32 @@ def preflight_report(info: HubRepoInfo, policy: Policy, *,
     report.signal_findings = collect_signals(_signal_context(info))
 
     effective = _without_provenance_rules(policy) if sidecar else policy
+    gaps = [f for f in report.signal_findings if f.rule_id == _COVERAGE_GAP]
+    probe = None
+    if gaps:
+        probe = copy.deepcopy(report)
+        probe.signal_findings = [f for f in probe.signal_findings
+                                 if f.rule_id != _COVERAGE_GAP]
+        probe = effective.evaluate(probe)
     report = effective.evaluate(report)
     atlas.tag_report(report)
     compliance.tag_report(report)
     report.metadata["preflight"] = {
-        "decided": report.verdict in DECISIVE,
+        "decided": (probe or report).verdict in DECISIVE,
         "downloaded": False,
         "files_listed": len(info.files),
         "provenance_rules_deferred": sidecar,
     }
     report.duration_seconds = time.monotonic() - started
     return report
+
+
+def _note_overrides(report: ScanReport, origin: str | None,
+                    publisher: str | None) -> None:
+    """Remember what the caller asserted, for the approval note."""
+    explicit = {k: v for k, v in (("origin", origin), ("publisher", publisher)) if v}
+    if explicit:
+        report.metadata["explicit_provenance"] = explicit
 
 
 def _relativize(report: ScanReport, root: Path) -> None:
@@ -174,6 +203,8 @@ def scan_hub_repo(
     Raises whatever the download raises (`HFNotAvailable`, network errors) —
     unchanged from the previous behaviour, so callers keep their handling.
     """
+    if not valid_repo_id(repo_id):
+        raise ValueError(f"not a valid Hub repo id: {repo_id!r}")
     policy = policy or Policy.default()
     say = notify or (lambda _msg: None)
     use_preflight = preflight_enabled() if preflight is None else preflight
@@ -187,7 +218,7 @@ def scan_hub_repo(
 
     if info is not None and use_preflight:
         early = preflight_report(info, policy, origin=origin, publisher=publisher)
-        if early.verdict in DECISIVE:
+        if decided(early):
             try:
                 metrics.record_scan(early)
                 audit.record_scan(early)
@@ -208,7 +239,8 @@ def scan_hub_repo(
                               token=token, cache_dir=workdir)
         ctx = (_signal_context(info) if info else
                SignalContext(repo_id=repo_id, revision=revision,
-                             source="huggingface"))
+                             source="huggingface",
+                             extra={"hub_error": hub_error or "unknown"}))
         report = scan_target(local, policy=policy, origin=origin,
                              publisher=publisher, repo_id=canonical_id,
                              signal_context=ctx)
@@ -217,6 +249,7 @@ def scan_hub_repo(
         shutil.rmtree(workdir, ignore_errors=True)
 
     report.target = f"hf://{repo_id}"
+    _note_overrides(report, origin, publisher)
     if info is not None:
         report.metadata["hf"] = info.summary()
         report.metadata["preflight"] = {

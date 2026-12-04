@@ -48,7 +48,7 @@ from purser.core.env import env_get
 from purser.core.findings import Finding, Severity
 from purser.core.hub import HubRepoInfo
 from purser.core.k8s import ConfigMapKey
-from purser.signals import SignalContext
+from purser.signals import SignalContext, unavailable_finding
 
 _TRUTHY = ("1", "true", "yes", "on")
 _OFF = ("0", "off", "false", "no", "none")
@@ -67,15 +67,28 @@ def _dump(repos: dict[str, dict[str, Any]]) -> str:
     return json.dumps({"version": 1, "repos": repos}, indent=2, sort_keys=True)
 
 
+class LedgerUnreadable(RuntimeError):
+    """The ledger exists (or may exist) but could not be read. Distinct from
+    "nothing recorded yet": treating the two alike would let one failed read
+    turn a takeover into a fresh first sighting and overwrite the record."""
+
+
 def _parse(text: str) -> dict[str, dict[str, Any]]:
-    try:
-        doc = json.loads(text) if text.strip() else {}
-    except ValueError:
+    """Empty text is an empty ledger; anything else must be a ledger."""
+    if not text.strip():
         return {}
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
+        raise LedgerUnreadable(f"ledger is not valid JSON: {exc}") from exc
     repos = doc.get("repos") if isinstance(doc, dict) else None
     if not isinstance(repos, dict):
-        return {}
+        raise LedgerUnreadable("ledger has no `repos` mapping")
     return {str(k): v for k, v in repos.items() if isinstance(v, dict)}
+
+
+def _identity(entry: dict[str, Any]) -> tuple[Any, Any]:
+    return entry.get("oid"), entry.get("created_at")
 
 
 class FileLedger:
@@ -89,12 +102,18 @@ class FileLedger:
         return str(self.path)
 
     def load(self) -> dict[str, dict[str, Any]]:
+        """Recorded identities; `{}` when no ledger exists yet. Raises
+        `LedgerUnreadable` when one exists but cannot be read."""
         try:
-            return _parse(self.path.read_text())
-        except OSError:
+            text = self.path.read_text()
+        except (FileNotFoundError, NotADirectoryError):
             return {}
+        except (OSError, UnicodeDecodeError) as exc:
+            raise LedgerUnreadable(f"cannot read {self.path}: {exc}") from exc
+        return _parse(text)
 
-    def save(self, repos: dict[str, dict[str, Any]]) -> bool:
+    def save(self, repos: dict[str, dict[str, Any]], *,
+             replace: bool = False) -> bool:
         """Atomic rewrite. False (never raises) when it cannot be written —
         a read-only filesystem must not break a scan."""
         try:
@@ -115,8 +134,9 @@ class ConfigMapLedger:
 
     Read-modify-write without locking: two replicas recording at the same
     moment can drop one first-sighting, which is then simply recorded on the
-    next scan. A recorded identity is never overwritten by a mismatch, so a
-    lost write cannot hide a takeover that was already on record.
+    next scan. A recorded identity is never overwritten by a different one:
+    a read that fails raises instead of looking like an empty ledger, and
+    `save` re-reads and keeps whatever identity is already on record.
     """
 
     def __init__(self, name: str) -> None:
@@ -129,13 +149,28 @@ class ConfigMapLedger:
         return self._cm.describe()
 
     def load(self) -> dict[str, dict[str, Any]]:
+        """`{}` when the ConfigMap or key is absent; raises `LedgerUnreadable`
+        on any API or parse failure."""
         try:
-            return _parse(self._cm.read())
-        except Exception:
-            return {}
+            text = self._cm.read()
+        except Exception as exc:
+            raise LedgerUnreadable(
+                f"cannot read {self._cm.describe()}: {exc}") from exc
+        return _parse(text)
 
-    def save(self, repos: dict[str, dict[str, Any]]) -> bool:
+    def save(self, repos: dict[str, dict[str, Any]], *,
+             replace: bool = False) -> bool:
+        """Write the ledger. Unless `replace` (an operator's `--forget`),
+        entries another writer recorded meanwhile are kept, and an identity
+        already on record wins over a different one in `repos`."""
         try:
+            if not replace:
+                current = self.load()
+                merged = {**current, **repos}
+                for key, entry in current.items():
+                    if key in repos and _identity(repos[key]) != _identity(entry):
+                        merged[key] = entry
+                repos = merged
             self._cm.write(_dump(repos))
             return True
         except Exception:
@@ -163,6 +198,7 @@ def ledger() -> FileLedger | ConfigMapLedger | None:
 
 
 def load_ledger() -> dict[str, dict[str, Any]]:
+    """Raises `LedgerUnreadable` when a ledger exists but cannot be read."""
     backend = ledger()
     return backend.load() if backend else {}
 
@@ -182,7 +218,7 @@ def forget(repo_id: str) -> int:
     for k in doomed:
         del repos[k]
     if doomed:
-        backend.save(repos)
+        backend.save(repos, replace=True)
     return len(doomed)
 
 
@@ -206,13 +242,28 @@ class HFIdentitySource:
     name = "hf-identity"
 
     def available(self, ctx: SignalContext) -> bool:
-        return (ctx.source == "huggingface"
-                and isinstance(ctx.extra.get("hub_info"), HubRepoInfo))
+        return ctx.source == "huggingface" and (
+            isinstance(ctx.extra.get("hub_info"), HubRepoInfo)
+            or bool(ctx.extra.get("hub_error")))
 
     def collect(self, ctx: SignalContext) -> list[Finding]:
-        info: HubRepoInfo = ctx.extra["hub_info"]
+        info = ctx.extra.get("hub_info")
+        if not isinstance(info, HubRepoInfo):
+            # The scan went ahead without metadata: nothing was pinned and
+            # the repository's identity was not checked. Say so, so the
+            # result is not a clean PASS that gets approved automatically.
+            return [unavailable_finding(
+                self.name,
+                "the Hub's metadata could not be fetched "
+                f"({ctx.extra.get('hub_error')}); the download was not pinned "
+                "to a commit and the repository's identity was not checked")]
         scanner = f"signals.{self.name}"
         findings: list[Finding] = []
+        if not info.sha:
+            findings.append(unavailable_finding(
+                self.name,
+                "the Hub did not report which commit this revision resolves "
+                "to; the download could not be pinned"))
 
         if info.redirected and "/" in info.requested_id:
             findings.append(Finding(
@@ -252,7 +303,14 @@ class HFIdentitySource:
         backend = ledger()
         if backend is None or not (info.oid or info.created_at):
             return []
-        repos = backend.load()
+        try:
+            repos = backend.load()
+        except LedgerUnreadable as exc:
+            # Do not record anything: an unreadable ledger is not an empty one.
+            return [unavailable_finding(
+                self.name,
+                f"the repository-identity ledger could not be read ({exc}); "
+                "namespace reuse was not checked for this scan")]
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         findings: list[Finding] = []
         changed = False

@@ -102,6 +102,15 @@ def source_ref(report: ScanReport) -> str:
     return report.target
 
 
+def _overrides(report: ScanReport) -> str:
+    """An origin/publisher the caller asserted for this scan, so that
+    `purser recheck` re-evaluates the policy with the same inputs."""
+    from urllib.parse import quote
+    explicit = report.metadata.get("explicit_provenance") or {}
+    return "".join(f" {k}={quote(str(explicit[k]), safe='')[:60]}"
+                   for k in ("origin", "publisher") if explicit.get(k))
+
+
 # --- backends -----------------------------------------------------------------
 
 class FileApprovals:
@@ -208,7 +217,7 @@ def record_report(report: ScanReport) -> dict[str, Any] | None:
     verdict = report.verdict
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     note = _clean_note(f"{verdict.value} {source_ref(report)} "
-                       f"policy={report.policy_name} {stamp}")
+                       f"policy={report.policy_name}{_overrides(report)} {stamp}")
     try:
         if verdict.value in approve_verdicts():
             store.apply({d: note for d in digests}, set())

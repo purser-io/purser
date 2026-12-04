@@ -571,7 +571,11 @@ def test_configmap_ledger_outage_never_breaks_a_scan(monkeypatch, downloads):
         return hubapi(req, timeout=timeout)
 
     monkeypatch.setattr("urllib.request.urlopen", flaky)
-    assert hubscan.scan_hub_repo(REPO).verdict == Verdict.PASS
+    report = hubscan.scan_hub_repo(REPO)
+    # Scanned, but not a clean pass: the identity check did not happen.
+    assert report.verdict == Verdict.WARN
+    assert rules(report) == {"SIGNAL_UNAVAILABLE"}
+    assert downloads
 
 
 def test_recheck_writes_an_audit_event(monkeypatch, tmp_path, capsys):
@@ -589,3 +593,145 @@ def test_recheck_writes_an_audit_event(monkeypatch, tmp_path, capsys):
               if line.startswith("{") and '"event"' in line]
     assert events and events[0]["event"] == "approval_recheck"
     assert events[0]["revoke"] == [D_BAD]
+
+
+# -- review regressions: outages, replayed inputs, ledger integrity ---------------
+
+def no_verdicts(repo=REPO, **kw):
+    """Metadata from a Hub that returned no scan status at all."""
+    doc = body(repo=repo, **kw)
+    del doc["securityRepoStatus"]
+    return doc
+
+
+STRICT_ON_GAPS = {"fail_on": {"severity": "LOW"}}
+
+
+def test_verdicts_come_from_the_metadata_already_fetched(monkeypatch, downloads):
+    hubapi = FakeHub(monkeypatch, {REPO: body(
+        issues=[{"path": "evil.pkl", "level": "unsafe"}])})
+    report = hubscan.scan_hub_repo(REPO)
+    assert "HF_UPSTREAM_UNSAFE" in rules(report)
+    assert len([u for u in hubapi.urls if "/paths-info/" not in u]) == 1
+
+
+def test_a_missing_signal_never_ends_a_scan_early(monkeypatch, downloads):
+    FakeHub(monkeypatch, {REPO: no_verdicts()})
+    report = hubscan.scan_hub_repo(REPO, policy=Policy.from_dict(STRICT_ON_GAPS))
+    # The strict policy still fails the scan, but on a scan that happened.
+    assert report.verdict == Verdict.FAIL and downloads
+    assert report.metadata["preflight"]["decided"] is False
+
+
+def test_recheck_does_not_revoke_because_a_signal_was_unavailable(
+        monkeypatch, tmp_path):
+    FakeHub(monkeypatch, {REPO: no_verdicts()})
+    store = store_with(tmp_path, {D_OK: f"PASS hf://{REPO}@{SHA_A} policy=p"})
+    result = recheck.recheck(store, Policy.from_dict(STRICT_ON_GAPS))
+    assert [i.status for i in result.items] == ["attention"]
+    assert not result.revocable
+
+
+ORIGIN_POLICY = {"origin": {"mode": "allowlist", "countries": ["US"],
+                            "unknown_origin": "deny"}}
+
+
+def test_asserted_origin_is_recorded_and_replayed_by_recheck(
+        monkeypatch, downloads, tmp_path):
+    FakeHub(monkeypatch, {REPO: body()})
+    path = tmp_path / "approved.txt"
+    monkeypatch.setenv("PURSER_AUTO_APPROVE", "1")
+    monkeypatch.setenv("PURSER_APPROVALS_PATH", str(path))
+    pol = Policy.from_dict(ORIGIN_POLICY)
+    report = hubscan.scan_hub_repo(REPO, policy=pol, origin="US")
+    assert report.verdict == Verdict.PASS
+    approvals.maybe_record(report)
+    store = approvals.FileApprovals(str(path))
+    assert all(" origin=US " in note for note in store.load().values())
+    assert [i.status for i in recheck.recheck(store, pol).items] == ["ok"]
+    # The same approval without the recorded origin would not stand.
+    bare = store_with(tmp_path / "x", {D_OK: f"PASS hf://{REPO}@{SHA_A} policy=p"})
+    assert [i.status for i in recheck.recheck(bare, pol).items] == ["revoke"]
+
+
+def test_approval_without_a_commit_is_attention_not_revoke(monkeypatch, tmp_path):
+    FakeHub(monkeypatch, {REPO: body(
+        issues=[{"path": "evil.pkl", "level": "unsafe"}])})
+    store = store_with(tmp_path, {D_OK: f"PASS hf://{REPO} policy=p"})
+    result = recheck.recheck(store)
+    assert [i.status for i in result.items] == ["attention"]
+    assert any("HF_UPSTREAM_UNSAFE" in r for r in result.items[0].reasons)
+
+
+def test_max_revocations_withholds_a_mass_revocation(monkeypatch, tmp_path):
+    FakeHub(monkeypatch, {})
+    store = store_with(tmp_path, {D_OK: "PASS /a", D_BAD: "PASS /b",
+                                  D_GONE: "PASS /c"})
+    policy = tmp_path / "p.yaml"
+    policy.write_text(f"denylist:\n  hashes: [{D_OK}, {D_BAD}]\n")
+    args = ["recheck", "--store", str(store.path), "--policy", str(policy),
+            "--format", "json", "--revoke", "--max-revocations"]
+    held = runner.invoke(app, [*args, "1"])
+    assert held.exit_code == 1
+    assert set(store.load()) == {D_OK, D_BAD, D_GONE}
+    done = runner.invoke(app, [*args, "2"])
+    assert done.exit_code == 1
+    assert set(store.load()) == {D_GONE}
+
+
+def test_unreadable_ledger_is_never_treated_as_empty(monkeypatch, downloads, tmp_path):
+    ledger = tmp_path / "ledger.json"
+    monkeypatch.setenv("PURSER_HUB_LEDGER", str(ledger))
+    FakeHub(monkeypatch, {REPO: body(oid="oid-attacker")})
+    ledger.write_text("{ truncated")
+    report = hubscan.scan_hub_repo(REPO)
+    assert "SIGNAL_UNAVAILABLE" in rules(report)
+    assert ledger.read_text() == "{ truncated"   # nothing recorded over it
+    with pytest.raises(hf_identity.LedgerUnreadable):
+        hf_identity.load_ledger()
+
+
+def test_configmap_ledger_keeps_the_identity_already_on_record(monkeypatch):
+    key = hf_identity.ledger_key(hub.DEFAULT_ENDPOINT, REPO)
+    other = hf_identity.ledger_key(hub.DEFAULT_ENDPOINT, "other/model")
+
+    class Key:
+        text = hf_identity._dump({key: {"oid": "original"},
+                                  other: {"oid": "theirs"}})
+
+        def read(self):
+            return self.text
+
+        def write(self, text):
+            self.text = text
+
+        def describe(self):
+            return "configmap:test"
+
+    backend = hf_identity.ConfigMapLedger("cm")
+    backend._cm = Key()
+    # A writer that never saw the record (its read failed, or it raced).
+    assert backend.save({key: {"oid": "attacker"}})
+    assert backend.load() == {key: {"oid": "original"}, other: {"oid": "theirs"}}
+    # An operator's --forget does replace.
+    assert backend.save({other: {"oid": "theirs"}}, replace=True)
+    assert key not in backend.load()
+
+
+@pytest.mark.parametrize("bad", ["../../api/whoami-v2", "a/b/c", "org/..", "",
+                                 "org/na me", "/abs"])
+def test_path_like_repo_ids_never_reach_the_hub(monkeypatch, bad):
+    hubapi = FakeHub(monkeypatch, {})
+    with pytest.raises(hub.HubError):
+        hub.fetch_repo_info(bad)
+    with pytest.raises(ValueError):
+        hubscan.scan_hub_repo(bad)
+    assert not hubapi.urls
+
+
+def test_scan_without_metadata_is_not_a_clean_pass(monkeypatch, downloads):
+    FakeHub(monkeypatch, {})          # every metadata call answers 404
+    monkeypatch.setenv("PURSER_SIGNAL_HF_VERDICTS", "0")
+    report = hubscan.scan_hub_repo(REPO)
+    assert report.verdict == Verdict.WARN
+    assert any("not pinned" in f.detail for f in report.all_findings)

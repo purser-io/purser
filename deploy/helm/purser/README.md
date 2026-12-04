@@ -82,7 +82,7 @@ liveness/readiness/startup probes on `/healthz`.
 | `admission.enabled` | `false` | ValidatingAdmissionWebhook: require image-digest pinning + approved-model digests at deploy time |
 | `admission.approvedDigests` | `[]` | SHA-256s of models that passed a scan (a declared model must be listed) |
 | `admission.autoApprove.enabled` | `false` | scan verdicts populate the approved list automatically (PASS approves, FAIL/BLOCKED revokes); mounts the SA token + adds a Role scoped to the one approvals ConfigMap |
-| `admission.recheck.enabled` | `false` | CronJob running `purser recheck` over the approved list: revokes digests that no longer stand (flagged upstream since, denylisted, blocked by current policy). `admission.recheck.revoke=false` reports only |
+| `admission.recheck.enabled` | `false` | CronJob running `purser recheck` over the approved list: revokes digests that no longer stand (flagged upstream since, denylisted, blocked by current policy). `admission.recheck.revoke=false` reports only; `admission.recheck.maxRevocations` (default `10`) caps how many one run may remove |
 | `hf.identityLedger.enabled` | `false` | keep the namespace-reuse record in a ConfigMap shared by all replicas instead of a per-pod file |
 | `admission.failurePolicy` | `Fail` | `Ignore` to fail-open at the API-server level |
 
@@ -139,6 +139,18 @@ the chart adds a `PurserRecheckFailed` alert on it (needs kube-state-metrics);
 the Job's log is the JSON result, and with `audit.mode` set an
 `approval_recheck` audit record is written too. Sources that are gone or
 unreachable are reported as `attention` and never revoked automatically.
+
+A run that would revoke more than `admission.recheck.maxRevocations` digests
+(default 10) removes none and fails, so a bad known-bad feed or a policy
+mistake pages someone instead of emptying the approved list.
+
+**`helm upgrade` rewrites the approved list from `admission.approvedDigests`.**
+The approvals ConfigMap is templated from values, so an upgrade or a GitOps
+sync resets it to that list: digests added by auto-approval are dropped, and a
+digest the recheck job revoked comes back if it is still in your values. If
+you use auto-approval or the recheck job, leave `admission.approvedDigests`
+empty and let scans repopulate the list, or remove revoked digests from your
+values when the job reports them.
 
 It needs egress to the Hub and to the Kubernetes API (add both to
 `networkPolicy.extraEgress` if you enable the NetworkPolicy), and reuses the

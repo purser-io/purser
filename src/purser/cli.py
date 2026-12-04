@@ -402,6 +402,7 @@ def recheck(
     store: str = typer.Option(None, "--store", help="Approved-digests file (default: the store configured by PURSER_APPROVALS_PATH / PURSER_APPROVALS_CONFIGMAP)"),
     revoke: bool = typer.Option(False, "--revoke", help="Remove digests that would no longer be approved (default: report only)"),
     full: bool = typer.Option(False, "--full", help="Also re-download and re-scan each Hub source (slow; needs purser[hf])"),
+    max_revocations: int = typer.Option(None, "--max-revocations", min=0, help="With --revoke: remove nothing if more than this many digests would be revoked (a bad feed or policy edit should not empty the store unattended)"),
     fmt: str = typer.Option("table", "--format", "-f", help="Output: table | json"),
     output: str = typer.Option(None, "--output", "-o", help="Write the JSON result to file"),
 ):
@@ -425,7 +426,9 @@ def recheck(
         raise typer.Exit(3)
     try:
         result = rc.recheck(backend, pol, full=full)
-        if revoke:
+        withheld = (revoke and max_revocations is not None
+                    and len(result.revocable) > max_revocations)
+        if revoke and not withheld:
             rc.apply_revocations(backend, result)
     except Exception as exc:
         console.print(f"[bold red]Recheck failed:[/] {exc}")
@@ -435,11 +438,19 @@ def recheck(
         "store": result.store, "policy": result.policy,
         "counts": result.to_dict()["counts"],
         "revocations_applied": result.applied,
+        "revocations_withheld": bool(withheld),
         "revoke": sorted(result.revocable)[:200],
         "attention": [i.digest for i in result.with_status(rc.ATTENTION)][:200],
     })
 
     doc = result.to_dict()
+    doc["revocations_withheld"] = bool(withheld)
+    if withheld:
+        Console(stderr=True).print(
+            f"[bold red]Nothing was revoked:[/] {len(result.revocable)} "
+            f"digest(s) would be, more than --max-revocations "
+            f"{max_revocations}. Review the result, then re-run with a "
+            "higher limit.")
     if output:
         Path(output).write_text(json.dumps(doc, indent=2))
     if fmt == "json":
@@ -468,8 +479,10 @@ def recheck(
         console.print("[bold]Counts:[/] " + "  ".join(
             f"{k}={v}" for k, v in counts.items()))
         n = counts["revoke"]
-        if n and revoke:
+        if n and revoke and not withheld:
             console.print(f"[bold red]Revoked {n} digest(s).[/]")
+        elif n and withheld:
+            pass  # explained above
         elif n:
             console.print(f"[bold yellow]{n} digest(s) would be revoked.[/] "
                           "Re-run with --revoke to remove them.")
@@ -493,10 +506,18 @@ def hub_identities(
                       "(PURSER_HUB_LEDGER=off).[/]")
         raise typer.Exit(1)
     if forget:
-        n = hf_identity.forget(forget)
+        try:
+            n = hf_identity.forget(forget)
+        except hf_identity.LedgerUnreadable as exc:
+            console.print(f"[bold red]Ledger unreadable:[/] {exc}")
+            raise typer.Exit(3)
         console.print(f"Forgot {n} record(s) for {forget} in {backend.describe()}")
         raise typer.Exit(0 if n else 1)
-    repos = backend.load()
+    try:
+        repos = backend.load()
+    except hf_identity.LedgerUnreadable as exc:
+        console.print(f"[bold red]Ledger unreadable:[/] {exc}")
+        raise typer.Exit(3)
     console.print(f"[bold]Ledger:[/] {backend.describe()}")
     if not repos:
         console.print("No repositories recorded yet.")

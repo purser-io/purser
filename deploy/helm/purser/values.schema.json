@@ -220,6 +220,7 @@
             "enabled": { "type": "boolean" },
             "schedule": { "type": "string", "minLength": 9 },
             "revoke": { "type": "boolean" },
+            "maxRevocations": { "type": "integer", "minimum": 0 },
             "hfTokenSecret": { "type": "string" },
             "successfulJobsHistoryLimit": { "type": "integer", "minimum": 0 },
             "failedJobsHistoryLimit": { "type": "integer", "minimum": 0 },

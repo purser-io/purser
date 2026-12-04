@@ -61,12 +61,19 @@ GitHub notes are generated automatically; this file is the curated summary.
   format `not-downloaded`). Metadata never passes a model, and rules a
   signature or provenance file could change are left to the full scan when
   the repo lists one.
+- **Hub repo ids are validated** (`name` or `org/name`) before any request
+  is made; a path-like id is rejected.
 - **`purser recheck`.** Re-evaluates every approved digest against the
   policy's hash denylist and, for approvals from a Hub scan, against the
   Hub's current metadata for the recorded commit — no download (`--full`
   re-scans too). Reports `ok` / `revoke` / `attention` / `unverified`; exits
   1 when anything would be revoked; `--revoke` removes those digests from
-  the approvals store (file or ConfigMap backend).
+  the approvals store (file or ConfigMap backend), and
+  `--max-revocations N` removes none when more than `N` would go. A Hub
+  outage, a signal that could not be gathered, or an approval with no
+  recorded commit is `attention`, never `revoke`. An `--origin` /
+  `--publisher` given to the approving scan is recorded in the approval
+  note and replayed.
 - **Known-bad model feed.** `denylist.feed: true` blocks content whose
   SHA-256 is on a feed of files the Hugging Face Hub's scanners marked
   `unsafe` and a second scanner corroborated — so a copy downloaded before a

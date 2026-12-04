@@ -189,8 +189,12 @@ def staleness_hint() -> str | None:
 # `denylist.files` and the admission approved list — so the file can also be
 # mounted and referenced directly. A policy opts in with `denylist.feed: true`.
 #
-# The feed can only ever cause a BLOCK. Whoever controls the copy you fetch
-# can therefore deny service (block good models), never approve a bad one.
+# The feed can only ever cause a BLOCK. A fetched or overriding copy is
+# *added to* the vendored feed, never substituted for it, so a stale, empty
+# or hostile copy cannot take a known-bad hash off the list. Whoever controls
+# the copy you fetch can therefore never approve a bad model. They can deny
+# service: block good models at scan time, and make `purser recheck --revoke`
+# withdraw existing approvals (bound that with `--max-revocations`).
 
 DEFAULT_KNOWN_BAD_URL = ("https://raw.githubusercontent.com/purser-io/purser/"
                          "main/src/purser/data/known_bad_models.txt")
@@ -233,18 +237,25 @@ def active_known_bad() -> tuple[str, str]:
     user = user_known_bad_path()
     if user.exists():
         return f"user:{user}", user.read_text()
+    return "vendored", vendored_known_bad()
+
+
+def vendored_known_bad() -> str:
     from importlib import resources
-    return "vendored", (
-        resources.files("purser.data") / "known_bad_models.txt").read_text()
+    return (resources.files("purser.data") / "known_bad_models.txt").read_text()
 
 
 def known_bad_entries() -> dict[str, str]:
-    """The active feed as digest -> note. Never raises: an unreadable or
-    invalid feed contributes nothing (the policy's own entries still apply)."""
-    try:
-        return parse_known_bad(active_known_bad()[1])
-    except Exception:
-        return {}
+    """digest -> note: the vendored feed plus the active (env / user) copy.
+    Never raises: an unreadable or invalid copy contributes nothing, and the
+    vendored entries and the policy's own still apply."""
+    out: dict[str, str] = {}
+    for read in (vendored_known_bad, lambda: active_known_bad()[1]):
+        try:
+            out.update(parse_known_bad(read()))
+        except Exception:
+            continue
+    return out
 
 
 def update_known_bad(url: str | None = None, dest: Path | None = None) -> dict:

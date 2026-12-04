@@ -19,7 +19,7 @@ import gradio as gr
 
 from purser.core.findings import ScanReport
 from purser.core.hub import HubError, fetch_repo_info
-from purser.core.hubscan import DECISIVE, preflight_report, scan_hub_repo
+from purser.core.hubscan import decided, preflight_report, scan_hub_repo
 from purser.core.policy import Policy
 from purser.core.scanner import scan_target
 
@@ -127,7 +127,7 @@ def scan_repo(repo_id: str, revision: str,
         # is it?" without fetching a single model file.
         info = fetch_repo_info(repo_id, revision=revision)
         early = preflight_report(info, policy)
-        if early.verdict in DECISIVE:
+        if decided(early):
             return _render(early)
         size = sum(f.size for f in info.files)
         if size > MAX_REPO_MB * 1024 * 1024:

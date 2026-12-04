@@ -18,7 +18,11 @@ and whoever opens the web page.
     as the pre-download gate does (`core.hubscan.preflight_report`). A
     `FAIL`/`BLOCKED` there revokes every digest approved from that source,
     mirroring what a re-scan does (a scan approves or revokes its files as a
-    unit).
+    unit). An `--origin`/`--publisher` given to the approving scan is
+    recorded in the note and replayed. A failure that rests only on a signal
+    that could not be gathered (the Hub was unreachable) is `attention`,
+    never `revoke`; so is an approval with no recorded commit, since the
+    bytes approved may not be the bytes now on the default branch.
   * **`full=True`** additionally re-downloads and re-scans each source, which
     also picks up content-dependent changes (new scanner rules, loader-CVE
     intel).
@@ -39,12 +43,13 @@ Nothing is changed unless the caller applies the result (`apply_revocations`,
 from __future__ import annotations
 
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from purser.core.findings import ScanReport, Severity
 from purser.core.hub import HubError, fetch_repo_info
-from purser.core.hubscan import DECISIVE, preflight_report, scan_hub_repo
+from purser.core.hubscan import DECISIVE, decided, preflight_report, scan_hub_repo
 from purser.core.policy import Policy
 
 OK, REVOKE, ATTENTION, UNVERIFIED = "ok", "revoke", "attention", "unverified"
@@ -114,8 +119,20 @@ def _reasons(report: ScanReport, limit: int = 4) -> list[str]:
     return [f"{f.rule_id}: {f.title}" for f in worst[:limit]]
 
 
-def _check_source(repo: str, rev: str | None, policy: Policy,
-                  full: bool) -> tuple[str, list[str]]:
+_COVERAGE_GAP = "SIGNAL_UNAVAILABLE"
+
+
+def parse_overrides(note: str) -> tuple[str | None, str | None]:
+    """(origin, publisher) the approving scan was given explicitly."""
+    origin = re.search(r"(?:^|\s)origin=(\S+)", note or "")
+    publisher = re.search(r"(?:^|\s)publisher=(\S+)", note or "")
+    return (urllib.parse.unquote(origin.group(1)) if origin else None,
+            urllib.parse.unquote(publisher.group(1)) if publisher else None)
+
+
+def _check_source(repo: str, rev: str | None, policy: Policy, full: bool,
+                  origin: str | None = None,
+                  publisher: str | None = None) -> tuple[str, list[str]]:
     try:
         info = fetch_repo_info(repo, revision=rev)
     except HubError as exc:
@@ -127,19 +144,36 @@ def _check_source(repo: str, rev: str | None, policy: Policy,
         return ATTENTION, [f"could not check the Hub: {exc}"]
 
     # Metadata first, even with `full`: a decisive verdict needs no download.
-    report = preflight_report(info, policy)
-    if report.verdict not in DECISIVE and full:
+    report = preflight_report(info, policy, origin=origin, publisher=publisher)
+    fails = decided(report)
+    if not fails and full:
         try:
-            report = scan_hub_repo(repo, policy=policy, revision=rev)
+            report = scan_hub_repo(repo, policy=policy, revision=rev,
+                                   origin=origin, publisher=publisher)
         except Exception as exc:  # download/scan trouble is not a verdict
             return ATTENTION, [f"re-scan failed: {exc}"]
+        # A full re-scan fails on its merits unless only a missing signal
+        # stands between it and a pass.
+        fails = report.verdict in DECISIVE and (
+            decided(report) or any(
+                f.rule_id != _COVERAGE_GAP and f.severity >= Severity.HIGH
+                for f in report.all_findings))
 
-    if report.verdict in DECISIVE:
+    if fails:
         reasons = _reasons(report)
         if not rev:
-            reasons.append("no commit was recorded with this approval; "
-                           "checked the repository's current default branch")
+            # The bytes that were approved are not the bytes just judged.
+            return ATTENTION, reasons + [
+                "no commit was recorded with this approval, so this is the "
+                "repository's current default branch, not necessarily what "
+                "was approved — re-scan to decide"]
         return REVOKE, reasons
+    if report.verdict in DECISIVE:
+        return ATTENTION, [
+            "the policy fails this source only because a signal could not "
+            "be gathered: " + "; ".join(
+                f.detail for f in report.all_findings
+                if f.rule_id == _COVERAGE_GAP)[:300]]
     if info.disabled:
         return ATTENTION, ["the Hub has disabled the source repository"]
     return OK, []
@@ -153,7 +187,7 @@ def recheck(store: ApprovalStore, policy: Policy | None = None, *,
     result = RecheckResult(store=store.describe(), policy=policy.name)
     denylisted = policy._denylist_hashes()
 
-    by_source: dict[tuple[str, str | None], list[Item]] = {}
+    by_source: dict[tuple, list[Item]] = {}
     for digest in sorted(entries):
         note = entries[digest]
         item = Item(digest=digest, note=note)
@@ -167,12 +201,13 @@ def recheck(store: ApprovalStore, policy: Policy | None = None, *,
             item.reasons.append("POLICY_DENYLIST_HASH: content is on the "
                                 "known-bad denylist")
         elif parsed:
-            by_source.setdefault(parsed, []).append(item)
+            by_source.setdefault(parsed + parse_overrides(note), []).append(item)
         else:
             item.reasons.append("no source recorded; denylist check only")
 
-    for (repo, rev), items in by_source.items():
-        status, reasons = _check_source(repo, rev, policy, full)
+    for (repo, rev, origin, publisher), items in by_source.items():
+        status, reasons = _check_source(repo, rev, policy, full,
+                                        origin=origin, publisher=publisher)
         result.sources_checked += 1
         for item in items:
             item.status = status

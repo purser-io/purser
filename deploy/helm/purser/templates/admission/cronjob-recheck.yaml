@@ -46,6 +46,8 @@ spec:
                 - /policies/policy.yaml
                 {{- if .Values.admission.recheck.revoke }}
                 - --revoke
+                - --max-revocations
+                - {{ .Values.admission.recheck.maxRevocations | quote }}
                 {{- end }}
               env:
                 - name: HOME

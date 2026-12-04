@@ -524,7 +524,7 @@ curl -H "X-API-Key: $PURSER_API_KEY" \
 | `PURSER_LOADER_CVES` | *(vendored)* | Path to a loader-CVE dataset that replaces both the vendored one and any `update-intel` copy — full operator control (air-gap distribution). |
 | `PURSER_INTEL_URL` | *(project repo)* | URL `purser update-intel` fetches the dataset from — point at an internal mirror. |
 | `PURSER_INTEL_DIR` | `~/.purser` | Where `update-intel` installs the dataset (scans prefer it over the vendored copy). |
-| `PURSER_KNOWN_BAD` | *(vendored)* | Path to a known-bad model feed that replaces both the vendored one and any `update-intel` copy (air-gap distribution). Used by policies with `denylist.feed: true`. |
+| `PURSER_KNOWN_BAD` | *(vendored)* | Path to a known-bad model feed used in place of any `update-intel` copy (air-gap distribution). Its entries are added to the vendored feed; no copy can remove a vendored entry. Used by policies with `denylist.feed: true`. |
 | `PURSER_KNOWN_BAD_URL` | *(project repo)* | URL `purser update-intel` fetches the known-bad feed from — point at an internal mirror. |
 | `PURSER_CARD_ATTESTATIONS` | `0` | `1`/`true`/`yes`/`on` enables the opt-in model-card / eval-attestation gate on hub scans. Distinct from the generic per-source gate `PURSER_SIGNAL_CARD_ATTESTATIONS` — both must be enabled for the gate to run. |
 | `PURSER_AUTO_APPROVE` | `0` | `1` auto-populates the admission webhook's approved-digest list from verdicts: verdicts in `PURSER_AUTO_APPROVE_VERDICTS` (default `PASS`) approve each scanned file's sha256; FAIL/BLOCKED revokes. Each entry records its source (`hf://org/name@<commit>` for Hub scans) so `purser recheck` can re-evaluate it later. |
@@ -837,8 +837,13 @@ source as well.
 |---|---|
 | `ok` | would still be approved |
 | `revoke` | would not be approved today (`--revoke` removes it) |
-| `attention` | the source is gone, disabled or unreachable; reported, never revoked automatically |
+| `attention` | cannot be confirmed either way: the source is gone, disabled or unreachable, a signal could not be gathered, or no commit was recorded with the approval. Reported, never revoked automatically |
 | `unverified` | no Hub source recorded (a local or uploaded file); only the hash denylist applied |
+
+`--revoke --max-revocations N` removes nothing when more than `N` digests
+would go, so a bad feed or a policy mistake cannot empty the approved list
+unattended. An `--origin` or `--publisher` passed to the approving scan is
+recorded with the approval and used again here.
 
 Without `--store` it uses the store auto-approval writes to
 (`PURSER_APPROVALS_PATH` or `PURSER_APPROVALS_CONFIGMAP`), so the same command
@@ -847,8 +852,9 @@ that job (`admission.recheck.enabled=true`) with a `PurserRecheckFailed`
 alert, and can keep the identity record in a shared ConfigMap
 (`hf.identityLedger.enabled=true`); see the
 [chart README](deploy/helm/purser/README.md#admission-webhook-deploy-time-enforcement). Approvals recorded
-before this feature carry no commit and are checked against the repository's
-current default branch.
+before this feature carry no commit, so they are compared with the
+repository's current default branch and reported as `attention` when that
+fails: the approved bytes may not be the ones now on the branch.
 
 ## Signal sources (upstream intelligence)
 

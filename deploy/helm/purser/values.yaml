@@ -246,6 +246,10 @@ admission:
     enabled: false
     schedule: "17 3 * * *"
     revoke: true              # false = report only (nothing is removed)
+    # With revoke: if more digests than this would be revoked in one run,
+    # remove none and fail the Job instead. A bad feed or a policy mistake
+    # then pages a human rather than emptying the approved list.
+    maxRevocations: 10
     hfTokenSecret: ""         # defaults to hf.hfTokenSecret (key HF_TOKEN)
     successfulJobsHistoryLimit: 1
     failedJobsHistoryLimit: 3

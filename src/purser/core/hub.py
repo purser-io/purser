@@ -38,6 +38,7 @@ DEFAULT_ENDPOINT = "https://huggingface.co"
 
 _COMMIT_SHA = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_REPO_ID = re.compile(r"^[A-Za-z0-9][\w.\-]*(?:/[A-Za-z0-9][\w.\-]*)?$")
 
 # A repo listing is JSON metadata, never model bytes. Cap it anyway so a
 # hostile or broken endpoint cannot make the gate buffer without bound.
@@ -57,10 +58,22 @@ class HubError(RuntimeError):
         repo to an anonymous caller, 404 otherwise)."""
         return self.status in (401, 403, 404, 410)
 
+    @property
+    def invalid(self) -> bool:
+        """The request itself was malformed; nothing was sent."""
+        return self.status == 400
+
 
 def is_commit_sha(revision: str | None) -> bool:
     """True for a full 40-hex commit id — the only immutable Hub revision."""
     return bool(revision) and bool(_COMMIT_SHA.match(str(revision).lower()))
+
+
+def valid_repo_id(repo_id: str) -> bool:
+    """`name` or `org/name`, no empty, `.`/`..` or otherwise path-like
+    segments — the id is placed in a URL that may carry a token."""
+    return (bool(_REPO_ID.match(repo_id or ""))
+            and ".." not in repo_id and len(repo_id) <= 200)
 
 
 def endpoint() -> str:
@@ -169,6 +182,8 @@ def fetch_repo_info(repo_id: str, revision: str | None = None,
     Raises `HubError` on any failure — callers decide whether that is fatal
     (it is not for a scan: the download path reports its own error).
     """
+    if not valid_repo_id(repo_id):
+        raise HubError(f"not a valid Hub repo id: {repo_id!r}", status=400)
     repo = urllib.parse.quote(repo_id, safe="/")
     url = f"{endpoint()}/api/models/{repo}"
     if revision:
