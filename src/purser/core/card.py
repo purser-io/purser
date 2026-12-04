@@ -23,6 +23,7 @@ the honest majority and the careless, not someone who lies in a model card.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -109,11 +110,15 @@ def front_matter(text: str) -> dict[str, Any]:
 
 def from_directory(target: Path) -> CardFacts:
     """Facts from `README.md` at the root of a scanned directory. Never raises."""
-    if not target.is_dir():
+    # Resolve first, then require the card to sit inside the scanned
+    # directory: a `README.md` symlink must not make the gate read (and
+    # report facts from) a file somewhere else.
+    root = os.path.realpath(str(target))
+    readme = os.path.realpath(os.path.join(root, "README.md"))
+    if not readme.startswith(root + os.sep) or not os.path.isfile(readme):
         return CardFacts()
-    readme = target / "README.md"
     try:
-        with readme.open("rb") as fh:
+        with open(readme, "rb") as fh:
             raw = fh.read(_MAX_FRONT_MATTER_BYTES)
     except OSError:
         return CardFacts()

@@ -232,3 +232,17 @@ def test_mlbom_records_declared_licence_and_base(tmp_path):
     props = {p["name"]: p["value"] for p in to_cyclonedx(report)["metadata"]["properties"]}
     assert props["purser:declared-license"] == "mit"
     assert props["purser:declared-base-model"] == "meta-llama/x"
+
+
+def test_a_symlinked_card_outside_the_scanned_directory_is_ignored(tmp_path):
+    from purser.core import card
+
+    outside = tmp_path / "elsewhere.md"
+    outside.write_text("---\nlicense: mit\n---\n")
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "README.md").symlink_to(outside)
+    assert card.from_directory(model).licenses == []
+    (model / "README.md").unlink()
+    (model / "README.md").write_text("---\nlicense: mit\n---\n")
+    assert card.from_directory(model).licenses == ["mit"]

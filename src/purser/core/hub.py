@@ -199,9 +199,12 @@ def fetch_repo_info(repo_id: str, revision: str | None = None,
     Raises `HubError` on any failure — callers decide whether that is fatal
     (it is not for a scan: the download path reports its own error).
     """
-    if not valid_repo_id(repo_id):
+    if not valid_repo_id(repo_id) or not re.fullmatch(
+            r"[A-Za-z0-9][\w.\-]*(/[A-Za-z0-9][\w.\-]*)?", repo_id):
         raise HubError(f"not a valid Hub repo id: {repo_id!r}", status=400)
-    if not valid_revision(revision):
+    if not valid_revision(revision) or (
+            revision is not None
+            and not re.fullmatch(r"[A-Za-z0-9][\w.\-/]{0,254}", revision)):
         raise HubError(f"not a valid revision: {revision!r}", status=400)
     repo = urllib.parse.quote(repo_id, safe="/")
     url = f"{endpoint()}/api/models/{repo}"
