@@ -12,7 +12,7 @@
 -->
 <Container version="2">
   <Name>Purser</Name>
-  <Repository>ghcr.io/purser-io/purser:0.3.0</Repository>
+  <Repository>ghcr.io/purser-io/purser:0.4.1</Repository>
   <Registry>https://github.com/purser-io/purser/pkgs/container/purser</Registry>
   <Network>bridge</Network>
   <MyIP/>

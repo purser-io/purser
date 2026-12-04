@@ -3,7 +3,7 @@ services:
     # Published multi-arch image (linux/amd64 + linux/arm64), anonymous pull —
     # no clone or build needed. To hack on Purser itself, comment `image:` and
     # uncomment `build:` to build the slim core image (no HuggingFace) locally.
-    image: ghcr.io/purser-io/purser:0.3.0
+    image: ghcr.io/purser-io/purser:0.4.1
     # build:
     #   context: .
     #   dockerfile: Dockerfile
@@ -44,7 +44,7 @@ services:
   #              docker compose --profile deep up
   purser-deep:
     profiles: [deep]
-    image: ghcr.io/purser-io/purser-deep:0.3.0
+    image: ghcr.io/purser-io/purser-deep:0.4.1
     # build:
     #   context: .
     #   dockerfile: Dockerfile.deep
@@ -61,7 +61,7 @@ services:
   # Keep this on an egress-restricted node; it makes outbound calls to the Hub.
   purser-hf:
     profiles: [hf]
-    image: ghcr.io/purser-io/purser-hf:0.3.0
+    image: ghcr.io/purser-io/purser-hf:0.4.1
     # build:
     #   context: .
     #   dockerfile: Dockerfile.hf

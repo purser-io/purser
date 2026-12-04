@@ -13,7 +13,7 @@ Everything here works **offline** after the image is pulled.
 
 ```bash
 docker run --rm -v /path/to/models:/models:ro \
-  ghcr.io/purser-io/purser:0.3.0 purser scan /models
+  ghcr.io/purser-io/purser:0.4.1 purser scan /models
 ```
 
 The image is multi-arch (`linux/amd64` + `linux/arm64`), anonymously pullable,
@@ -35,7 +35,7 @@ just point it at the store:
 
 ```bash
 docker run --rm -v ~/.ollama/models:/models:ro \
-  ghcr.io/purser-io/purser:0.3.0 purser scan /models
+  ghcr.io/purser-io/purser:0.4.1 purser scan /models
 ```
 
 What you get on a GGUF blob today: malformed-container detection
@@ -58,7 +58,7 @@ Wrap `ollama pull` so nothing lands unscanned:
 ollama-safe() {
   ollama pull "$1" || return 1
   docker run --rm -v ~/.ollama/models:/models:ro \
-    ghcr.io/purser-io/purser:0.3.0 purser scan /models
+    ghcr.io/purser-io/purser:0.4.1 purser scan /models
 }
 ```
 
@@ -107,7 +107,7 @@ To scan on a schedule instead of running a service, use *User Scripts*:
 ```bash
 #!/bin/bash
 docker run --rm -v /mnt/user/models:/models:ro \
-  ghcr.io/purser-io/purser:0.3.0 purser scan /models --format json \
+  ghcr.io/purser-io/purser:0.4.1 purser scan /models --format json \
   > /mnt/user/appdata/purser/last-scan.json
 ```
 
@@ -120,7 +120,7 @@ autoscaling, and the admission webhook are **all off by default**, so a
 single-node homelab install only needs to drop the replica count from 2:
 
 ```bash
-helm install purser oci://ghcr.io/purser-io/charts/purser --version 0.3.0 \
+helm install purser oci://ghcr.io/purser-io/charts/purser --version 0.4.1 \
   --set replicaCount=1
 ```
 

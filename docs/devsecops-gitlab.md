@@ -160,7 +160,13 @@ scan-remote-model:
 Keep the download-capable image on trusted runners only — it reaches out to the
 internet, which the core scanning image does not.
 
-Two things to know about `hf://` scans:
+Things to know about `hf://` scans:
+
+- The job first asks Hugging Face which commit it is about to scan and prints
+  it (`Revision: …`). Put that commit in `--revision` to scan the same bytes
+  every time. If the model's name, publisher or Hugging Face's own verdict
+  already breaks your policy, the job stops there **without downloading the
+  model** (`Decided before download`).
 
 - Besides downloading the model, the job also looks up **Hugging Face's own
   scan verdicts** for the repo and folds any upstream `unsafe`/`caution` flag

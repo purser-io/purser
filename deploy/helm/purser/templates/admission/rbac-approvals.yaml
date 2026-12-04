@@ -1,6 +1,7 @@
-{{- if and .Values.admission.enabled .Values.admission.autoApprove.enabled -}}
+{{- if include "purser.approvalsWriter" . -}}
 # Lets the core API auto-populate the approved-digests ConfigMap from scan
-# verdicts (the scan→approve→admit loop). Deliberately the narrowest possible
+# verdicts (the scan→approve→admit loop), and the recheck CronJob revoke
+# digests that no longer stand. Deliberately the narrowest possible
 # grant: a namespaced Role on this chart's ONE ConfigMap by name.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

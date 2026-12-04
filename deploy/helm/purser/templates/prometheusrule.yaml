@@ -80,4 +80,20 @@ spec:
           annotations:
             summary: "Elevated authentication failures"
             description: "Auth rejections above {{ .Values.metrics.prometheusRule.authRejectsPerSec }}/s for 10m — possible credential brute-force or a misconfigured client."
+{{- if and .Values.admission.enabled .Values.admission.recheck.enabled }}
+
+        # The scheduled approvals re-check exits non-zero when it revoked a
+        # digest (or would have, in report-only mode) or could not run.
+        # Needs kube-state-metrics (kube_job_status_failed).
+        - alert: PurserRecheckFailed
+          expr: |
+            max(kube_job_status_failed{namespace="{{ .Release.Namespace }}",
+                job_name=~"{{ include "purser.fullname" . }}-recheck-.*"}) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "A model approval no longer stands"
+            description: "The purser recheck Job failed: an approved model digest was revoked (flagged upstream, denylisted, or blocked by current policy), or the re-check could not run. Inspect the Job's JSON output."
+{{- end }}
 {{- end }}

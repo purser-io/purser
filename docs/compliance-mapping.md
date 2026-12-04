@@ -110,7 +110,7 @@ addition to the umbrella set above unless the row says otherwise.
 | `DEEP_GADGET_` | `nist-ai-rmf:MEASURE-2` | yes |
 | `LOADER_CVE` | `nist-ai-rmf:MEASURE-2`, `eu-ai-act:AnnexIV-9` | yes |
 | `HF_UPSTREAM_`, `POLICY_DENYLIST_` | `nist-ai-rmf:MAP-4`, `eu-ai-act:AnnexIV-9` | yes |
-| `SIGNATURE_`, `SIGSTORE_`, `PROVENANCE_` | `nist-ai-rmf:MAP-4`, `eu-ai-act:AnnexIV-5` | yes |
+| `SIGNATURE_`, `SIGSTORE_`, `PROVENANCE_`, `HF_NAMESPACE_`, `HF_REPO_`, `HF_REVISION_` | `nist-ai-rmf:MAP-4`, `eu-ai-act:AnnexIV-5` | yes |
 | `CARD_` | `nist-ai-rmf:MAP-4`, `eu-ai-act:AnnexIV-1`, `eu-ai-act:AnnexIV-4` | no |
 
 ## Coverage this mapping does not claim

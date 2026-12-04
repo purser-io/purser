@@ -11,7 +11,7 @@ from __future__ import annotations
 import threading
 
 from purser import __version__
-from purser.core.findings import ScanReport
+from purser.core.findings import NOT_DOWNLOADED, ScanReport
 
 _LOCK = threading.Lock()
 
@@ -28,6 +28,13 @@ _BLOCK_REASON = {
     "POLICY_MODEL_BLOCKED": "name",
     "POLICY_MODEL_NOT_ALLOWED": "name",
     "POLICY_SIGNATURE_REQUIRED": "signature",
+    "POLICY_LICENSE_BLOCKED": "license",
+    "POLICY_LICENSE_UNKNOWN": "license_unknown",
+    "POLICY_BASE_MODEL_BLOCKED": "lineage",
+    "POLICY_BASE_MODEL_UNDECLARED": "lineage",
+    "POLICY_DENYLIST_HASH": "denylist",
+    "POLICY_DENYLIST_PUBLISHER": "denylist",
+    "POLICY_DENYLIST_MODEL": "denylist",
 }
 _ERROR_RULES = {"SCANNER_ERROR", "DEEP_UNAVAILABLE", "DEEP_ANALYZER_ERROR", "PY_UNREADABLE"}
 
@@ -68,6 +75,8 @@ def record_scan(report: ScanReport) -> None:
             if count:
                 _sev[sev] = _sev.get(sev, 0) + count
         for fr in report.files:
+            if fr.format == NOT_DOWNLOADED:
+                continue  # listed by a registry, never fetched or scanned
             _fmt[fr.format] = _fmt.get(fr.format, 0) + 1
             _bytes += max(0, fr.size)
             if fr.error:

@@ -6,6 +6,7 @@ Policies are YAML documents controlling:
   * allowed/blocked countries of origin (ISO 3166-1 alpha-2)
   * allowed/blocked publishers (e.g. HuggingFace orgs)
   * allowed/blocked model names (glob patterns on repo id / name)
+  * allowed/blocked declared licences and declared base models
   * per-rule overrides (deny / warn / ignore)
   * size limits
 
@@ -36,6 +37,15 @@ Example:
       publishers: ["evil-*"]    # publisher globs
       models: ["*/nullif-ai*"]  # repo/name globs
       files: [/feeds/bad.txt]   # external hash feeds, re-read every evaluation
+      feed: true                # also use Purser's known-bad model feed
+    licenses:                   # the licence the model card DECLARES
+      mode: allowlist           # allowlist | blocklist | off
+      list: [apache-2.0, mit, "bsd-*"]   # Hub licence ids, globs allowed
+      unknown: warn             # allow | warn | deny — no licence declared
+    lineage:                    # the base model the card DECLARES
+      mode: allowlist           # allowlist | blocklist | off
+      base_models: ["meta-llama/*", "mistralai/*"]   # repo-id globs
+      undeclared: allow         # allow | warn | deny — no base model declared
     max_file_size_mb: 20000
     rules:
       - id: PICKLE_UNKNOWN_IMPORT
@@ -52,7 +62,7 @@ from typing import Any
 
 import yaml
 
-from purser.core.findings import Finding, ScanReport, Severity, Verdict
+from purser.core.findings import NOT_DOWNLOADED, Finding, ScanReport, Severity, Verdict
 
 _HEX64 = re.compile(r"(?:sha256:)?([a-fA-F0-9]{64})")
 
@@ -113,6 +123,13 @@ class Policy:
     denylist_publishers: list[str] = field(default_factory=list)  # globs
     denylist_models: list[str] = field(default_factory=list)      # repo/name globs
     denylist_files: list[str] = field(default_factory=list)       # external hash feeds
+    denylist_feed: bool = False          # include Purser's known-bad model feed
+    licenses_mode: str = "off"           # off | allowlist | blocklist
+    licenses_list: list[str] = field(default_factory=list)       # globs, lowercase
+    licenses_unknown: str = "warn"       # allow | warn | deny
+    lineage_mode: str = "off"            # off | allowlist | blocklist
+    lineage_base_models: list[str] = field(default_factory=list)  # repo-id globs
+    lineage_undeclared: str = "allow"    # allow | warn | deny
     max_file_size_mb: int = 0            # 0 = unlimited
     rule_overrides: dict[str, str] = field(default_factory=dict)
     raw: dict[str, Any] = field(default_factory=dict)
@@ -190,6 +207,29 @@ class Policy:
         p.denylist_publishers = [str(x).lower() for x in denylist.get("publishers", []) or []]
         p.denylist_models = [str(x).lower() for x in denylist.get("models", []) or []]
         p.denylist_files = [str(x) for x in denylist.get("files", []) or []]
+        p.denylist_feed = bool(denylist.get("feed", False))
+
+        licenses = doc.get("licenses") or {}
+        p.licenses_mode = _mode(licenses.get("mode", "off"))
+        if p.licenses_mode not in ("off", "allowlist", "blocklist"):
+            raise PolicyError(f"licenses.mode must be off|allowlist|blocklist, got {p.licenses_mode}")
+        p.licenses_list = [str(x).lower() for x in licenses.get("list", []) or []]
+        if p.licenses_mode != "off" and not p.licenses_list:
+            raise PolicyError("licenses.list must be non-empty when licenses.mode is set")
+        p.licenses_unknown = str(licenses.get("unknown", "warn")).lower()
+        if p.licenses_unknown not in ("allow", "warn", "deny"):
+            raise PolicyError("licenses.unknown must be allow|warn|deny")
+
+        lineage = doc.get("lineage") or {}
+        p.lineage_mode = _mode(lineage.get("mode", "off"))
+        if p.lineage_mode not in ("off", "allowlist", "blocklist"):
+            raise PolicyError(f"lineage.mode must be off|allowlist|blocklist, got {p.lineage_mode}")
+        p.lineage_base_models = [str(x).lower() for x in lineage.get("base_models", []) or []]
+        if p.lineage_mode != "off" and not p.lineage_base_models:
+            raise PolicyError("lineage.base_models must be non-empty when lineage.mode is set")
+        p.lineage_undeclared = str(lineage.get("undeclared", "allow")).lower()
+        if p.lineage_undeclared not in ("allow", "warn", "deny"):
+            raise PolicyError("lineage.undeclared must be allow|warn|deny")
 
         p.max_file_size_mb = int(doc.get("max_file_size_mb", 0))
 
@@ -329,10 +369,12 @@ class Policy:
             for fr in report.files:
                 if fr.sha256 and fr.sha256.lower() in bad_hashes:
                     blocked = True
+                    note = self._feed_note(fr.sha256.lower())
                     policy_findings.append(self._pf(
                         "POLICY_DENYLIST_HASH", Severity.CRITICAL,
                         "File content is on the known-bad denylist",
-                        f"file: {fr.path} sha256:{fr.sha256.lower()}",
+                        f"file: {fr.path} sha256:{fr.sha256.lower()}"
+                        + (f" — known-bad feed: {note}" if note else ""),
                     ))
         if self.denylist_publishers and publisher:
             matched = sorted(p for p in self.denylist_publishers
@@ -356,6 +398,77 @@ class Policy:
                     f"matched pattern(s): {matched}; names checked: {sorted(names)}",
                 ))
 
+        # -- declared licence / declared base model (see core/card.py: these
+        # are the publisher's claims, read from the model card, not verified).
+        card = report.metadata.get("card") or {}
+        if self.licenses_mode != "off":
+            declared = [str(x).lower() for x in card.get("licenses") or []]
+            if not declared:
+                if self.licenses_unknown == "deny":
+                    blocked = True
+                    policy_findings.append(self._pf(
+                        "POLICY_LICENSE_UNKNOWN", Severity.HIGH,
+                        "Model declares no licence and policy denies unlicensed models",
+                    ))
+                elif self.licenses_unknown == "warn":
+                    policy_findings.append(self._pf(
+                        "POLICY_LICENSE_UNKNOWN", Severity.MEDIUM,
+                        "Model declares no licence",
+                        "Nothing in the model card states the terms of use. "
+                        "Pass --license for a local model whose licence you know.",
+                    ))
+            else:
+                def listed(lic: str) -> bool:
+                    return any(fnmatch.fnmatch(lic, p) for p in self.licenses_list)
+
+                if self.licenses_mode == "allowlist":
+                    offending = [lic for lic in declared if not listed(lic)]
+                else:
+                    offending = [lic for lic in declared if listed(lic)]
+                if offending:
+                    blocked = True
+                    policy_findings.append(self._pf(
+                        "POLICY_LICENSE_BLOCKED", Severity.HIGH,
+                        f"Declared licence `{', '.join(offending)}` is not "
+                        f"permitted by policy `{self.name}`",
+                        f"licenses.mode={self.licenses_mode}, "
+                        f"declared={declared} (source: {card.get('source', 'unknown')})",
+                    ))
+
+        if self.lineage_mode != "off":
+            bases = [str(x).lower() for x in card.get("base_models") or []]
+            if not bases:
+                if self.lineage_undeclared == "deny":
+                    blocked = True
+                    policy_findings.append(self._pf(
+                        "POLICY_BASE_MODEL_UNDECLARED", Severity.HIGH,
+                        "Model declares no base model and policy requires one",
+                    ))
+                elif self.lineage_undeclared == "warn":
+                    policy_findings.append(self._pf(
+                        "POLICY_BASE_MODEL_UNDECLARED", Severity.MEDIUM,
+                        "Model declares no base model",
+                    ))
+            else:
+                def known(base: str) -> bool:
+                    return any(fnmatch.fnmatch(base, p)
+                               for p in self.lineage_base_models)
+
+                if self.lineage_mode == "allowlist":
+                    offending = [b for b in bases if not known(b)]
+                else:
+                    offending = [b for b in bases if known(b)]
+                if offending:
+                    blocked = True
+                    relation = card.get("base_model_relation") or "derived"
+                    policy_findings.append(self._pf(
+                        "POLICY_BASE_MODEL_BLOCKED", Severity.HIGH,
+                        f"Declared base model `{', '.join(offending)}` is not "
+                        f"permitted by policy `{self.name}`",
+                        f"lineage.mode={self.lineage_mode}, relation={relation}, "
+                        f"declared={bases}",
+                    ))
+
         # -- format restrictions
         if self.formats_mode != "off":
             for fr in report.files:
@@ -363,7 +476,8 @@ class Policy:
                 # Auxiliary files (unknown blobs, archives, bundled source, and
                 # config) are judged by their findings, not format-allowlisted —
                 # otherwise every repo's modeling.py would trip an allowlist.
-                if fmt in ("unknown", "archive", "python_source", "hf_config"):
+                if fmt in ("unknown", "archive", "python_source", "hf_config",
+                           NOT_DOWNLOADED):
                     continue
                 in_list = fmt in self.formats_list
                 if (self.formats_mode == "blocklist" and in_list) or (
@@ -432,9 +546,13 @@ class Policy:
 
         Feed files use the same line format as the admission approved list
         (bare hex or ``sha256:<hex>``; ``#`` comments). An unreadable feed is
-        skipped — the inline entries still apply.
+        skipped — the inline entries still apply. `denylist.feed: true` adds
+        Purser's known-bad model feed (`core.intel.known_bad_entries`).
         """
         out = set(self.denylist_hashes)
+        if self.denylist_feed:
+            from purser.core import intel
+            out.update(intel.known_bad_entries())
         for path in self.denylist_files:
             try:
                 text = Path(path).read_text()
@@ -448,6 +566,13 @@ class Policy:
                 if m:
                     out.add(m.group(1).lower())
         return out
+
+    def _feed_note(self, digest: str) -> str:
+        """Where the known-bad feed says this content was seen, if listed."""
+        if not self.denylist_feed:
+            return ""
+        from purser.core import intel
+        return intel.known_bad_entries().get(digest, "")
 
     def _pf(self, rule_id: str, severity: Severity, title: str, detail: str = "") -> Finding:
         return Finding(rule_id=rule_id, severity=severity, title=title,
@@ -482,6 +607,17 @@ class Policy:
                 "publishers": self.denylist_publishers,
                 "models": self.denylist_models,
                 "files": self.denylist_files,
+                "feed": self.denylist_feed,
+            },
+            "licenses": {
+                "mode": self.licenses_mode,
+                "list": self.licenses_list,
+                "unknown": self.licenses_unknown,
+            },
+            "lineage": {
+                "mode": self.lineage_mode,
+                "base_models": self.lineage_base_models,
+                "undeclared": self.lineage_undeclared,
             },
             "max_file_size_mb": self.max_file_size_mb,
             "rules": [{"id": k, "action": v} for k, v in self.rule_overrides.items()],

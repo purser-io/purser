@@ -203,7 +203,7 @@ class FakeK8s:
 def test_configmap_backend_patch(monkeypatch, tmp_path):
     fake = FakeK8s(existing={"metadata": {"name": "purser-approvals"},
                              "data": {"approved.txt": f"sha256:{D1}\n"}})
-    monkeypatch.setattr("purser.core.approvals.urllib.request.urlopen", fake.urlopen)
+    monkeypatch.setattr("purser.core.k8s.urllib.request.urlopen", fake.urlopen)
     monkeypatch.setenv("PURSER_APPROVALS_NAMESPACE", "ns1")
     store = ConfigMapApprovals("purser-approvals")
     store.apply({D2: "PASS m"}, set())
@@ -216,7 +216,7 @@ def test_configmap_backend_patch(monkeypatch, tmp_path):
 
 def test_configmap_backend_creates_when_missing(monkeypatch):
     fake = FakeK8s(existing=None)
-    monkeypatch.setattr("purser.core.approvals.urllib.request.urlopen", fake.urlopen)
+    monkeypatch.setattr("purser.core.k8s.urllib.request.urlopen", fake.urlopen)
     monkeypatch.setenv("PURSER_APPROVALS_NAMESPACE", "ns1")
     ConfigMapApprovals("purser-approvals").apply({D1: ""}, set())
     assert parse_digests(fake.cm["data"]["approved.txt"]) == {D1}
@@ -226,7 +226,7 @@ def test_configmap_backend_creates_when_missing(monkeypatch):
 def test_configmap_backend_revoke(monkeypatch):
     fake = FakeK8s(existing={"metadata": {"name": "x"},
                              "data": {"approved.txt": f"{D1}\n{D2}\n"}})
-    monkeypatch.setattr("purser.core.approvals.urllib.request.urlopen", fake.urlopen)
+    monkeypatch.setattr("purser.core.k8s.urllib.request.urlopen", fake.urlopen)
     monkeypatch.setenv("PURSER_APPROVALS_NAMESPACE", "ns1")
     ConfigMapApprovals("x").apply({}, {D1})
     assert parse_digests(fake.cm["data"]["approved.txt"]) == {D2}
