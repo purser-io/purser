@@ -15,7 +15,7 @@ repository-code: "https://github.com/purser-io/purser"
 url: "https://purser-io.io"
 license: Apache-2.0
 version: 0.4.0
-date-released: "2026-12-03"
+date-released: "2026-12-04"
 keywords:
   - security
   - machine-learning

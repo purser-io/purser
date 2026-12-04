@@ -7,7 +7,7 @@ GitHub notes are generated automatically; this file is the curated summary.
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-03
+## [0.4.0] - 2026-12-04
 
 ### Fixed
 - **Payload before a broken pickle stream is now reported.** A pickle whose
