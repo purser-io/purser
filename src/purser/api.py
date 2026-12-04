@@ -317,7 +317,8 @@ def scan_hf(req: HFScanRequest, _: None = Depends(require_auth),
     except Exception as exc:
         # The exception text can carry upstream response bodies, local paths
         # or the token-bearing URL; it goes to the server log, not the client.
-        _log.warning("hub scan of %s failed: %s", req.repo_id, exc)
+        _log.warning("hub scan failed: %s",
+                     str(exc).replace("\r", " ").replace("\n", " ")[:500])
         raise HTTPException(
             status_code=502,
             detail=f"download failed ({type(exc).__name__}); see server logs")

@@ -222,7 +222,7 @@ def scan_hub_repo(
     try:
         info = fetch_repo_info(repo_id, revision=revision, token=token)
     except HubError as exc:
-        hub_error = str(exc)
+        hub_error = exc.reason
 
     if info is not None and use_preflight:
         early = preflight_report(info, policy, origin=origin, publisher=publisher)

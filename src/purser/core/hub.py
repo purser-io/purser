@@ -60,6 +60,16 @@ class HubError(RuntimeError):
         return self.status in (401, 403, 404, 410)
 
     @property
+    def reason(self) -> str:
+        """A fixed, short description safe to put in a report or an API
+        response (the full message can carry upstream error text)."""
+        if self.status == 400:
+            return "invalid repo id or revision"
+        if self.status:
+            return f"the Hub answered HTTP {int(self.status)}"
+        return "the Hub could not be reached or sent an unusable response"
+
+    @property
     def invalid(self) -> bool:
         """The request itself was malformed; nothing was sent."""
         return self.status == 400
