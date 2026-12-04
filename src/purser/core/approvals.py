@@ -65,6 +65,21 @@ def parse_digests(text: str) -> set[str]:
     return out
 
 
+def parse_entries(text: str) -> dict[str, str]:
+    """Digest -> note from approved-list text (notes follow a ``#``)."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = _HEX64.search(stripped)
+        if not m:
+            continue
+        note = stripped.split("#", 1)[1].strip() if "#" in stripped else ""
+        out[m.group(1).lower()] = note
+    return out
+
+
 def render_digests(digests: dict[str, str]) -> str:
     """Render digest -> note as the file format the webhook reads."""
     lines = ["# Purser approved model digests — managed by auto-approval",
@@ -77,7 +92,19 @@ def render_digests(digests: dict[str, str]) -> str:
 
 def _clean_note(s: str) -> str:
     return "".join(c for c in s.replace("\n", " ").replace("\r", " ")
-                   if c.isprintable())[:120]
+                   if c.isprintable())[:240]
+
+
+def source_ref(report: ScanReport) -> str:
+    """Where the approved bytes came from, in a form `purser recheck` can
+    parse back: ``hf://org/name@<commit>`` for a Hub scan, else the target."""
+    hf = report.metadata.get("hf")
+    if isinstance(hf, dict) and hf.get("repo_id"):
+        ref = f"hf://{hf['repo_id']}"
+        if hf.get("resolved_revision"):
+            ref += f"@{hf['resolved_revision']}"
+        return ref
+    return report.target
 
 
 # --- backends -----------------------------------------------------------------
@@ -91,25 +118,14 @@ class FileApprovals:
     def describe(self) -> str:
         return f"file:{self.path}"
 
-    def _load(self) -> dict[str, str]:
+    def load(self) -> dict[str, str]:
+        """Approved digest -> note."""
         if not self.path.exists():
             return {}
-        out: dict[str, str] = {}
-        for line in self.path.read_text().splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            m = _HEX64.search(stripped)
-            if not m:
-                continue
-            note = ""
-            if "#" in stripped:
-                note = stripped.split("#", 1)[1].strip()
-            out[m.group(1).lower()] = note
-        return out
+        return parse_entries(self.path.read_text())
 
     def apply(self, approve: dict[str, str], revoke: set[str]) -> None:
-        current = self._load()
+        current = self.load()
         for d, note in approve.items():
             current[d] = note
         for d in revoke:
@@ -163,22 +179,27 @@ class ConfigMapApprovals:
         with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:  # nosec B310
             return json.loads(resp.read().decode() or "{}")
 
-    def apply(self, approve: dict[str, str], revoke: set[str]) -> None:
-        url = (f"{self.api_base}/api/v1/namespaces/{self.namespace}"
-               f"/configmaps/{self.name}")
+    def _url(self) -> str:
+        return (f"{self.api_base}/api/v1/namespaces/{self.namespace}"
+                f"/configmaps/{self.name}")
+
+    def _get(self) -> dict:
         try:
-            cm = self._request("GET", url)
+            return self._request("GET", self._url())
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
                 raise
-            cm = {}
-        text = ((cm.get("data") or {}).get(self.key)) or ""
-        current: dict[str, str] = {d: "" for d in parse_digests(text)}
-        # preserve existing notes where present
-        for line in text.splitlines():
-            m = _HEX64.search(line)
-            if m and "#" in line and not line.strip().startswith("#"):
-                current[m.group(1).lower()] = line.split("#", 1)[1].strip()
+            return {}
+
+    def load(self) -> dict[str, str]:
+        """Approved digest -> note."""
+        cm = self._get()
+        return parse_entries(((cm.get("data") or {}).get(self.key)) or "")
+
+    def apply(self, approve: dict[str, str], revoke: set[str]) -> None:
+        url = self._url()
+        cm = self._get()
+        current = parse_entries(((cm.get("data") or {}).get(self.key)) or "")
         for d, note in approve.items():
             current[d] = note
         for d in revoke:
@@ -205,6 +226,11 @@ def auto_approve_enabled() -> bool:
 def approve_verdicts() -> set[str]:
     raw = env_get("AUTO_APPROVE_VERDICTS", "PASS") or "PASS"
     return {v.strip().upper() for v in raw.split(",") if v.strip()}
+
+
+def configured_store() -> FileApprovals | ConfigMapApprovals | None:
+    """The approvals store selected by the environment, if any."""
+    return _store()
 
 
 def _store() -> FileApprovals | ConfigMapApprovals | None:
@@ -235,7 +261,8 @@ def record_report(report: ScanReport) -> dict[str, Any] | None:
         return None
     verdict = report.verdict
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    note = _clean_note(f"{verdict.value} {report.target} policy={report.policy_name} {stamp}")
+    note = _clean_note(f"{verdict.value} {source_ref(report)} "
+                       f"policy={report.policy_name} {stamp}")
     try:
         if verdict.value in approve_verdicts():
             store.apply({d: note for d in digests}, set())

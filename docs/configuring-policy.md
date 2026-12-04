@@ -192,10 +192,26 @@ intelligence about the model — go through the same `rules:` overrides:
 |---|---|---|
 | `HF_UPSTREAM_UNSAFE` | HuggingFace's own scanners flagged a file *(`hf://` scans)* | HIGH (fails) |
 | `HF_UPSTREAM_SUSPICIOUS` | upstream "caution"-level flag *(`hf://` scans)* | MEDIUM |
+| `HF_NAMESPACE_REUSED` | the repo id now points at a different repository than the one first scanned *(`hf://` scans)* | HIGH (fails) |
+| `HF_REPO_REDIRECTED` | the repo was renamed or moved; you are using its old id *(`hf://` scans)* | LOW |
+| `HF_REVISION_UNPINNED` | scanned `main` or a tag instead of a commit *(needs `PURSER_HF_REQUIRE_PINNED=1`)* | LOW |
 | `CARD_MISSING` | model has no model card *(needs `PURSER_CARD_ATTESTATIONS=1`)* | LOW |
 | `CARD_NO_EVAL_RESULTS` | card declares no eval results *(same opt-in)* | LOW |
 | `LOADER_CVE` | the artifact declares a framework version with a known load-time CVE *(offline; any scan)* | LOW |
 | `SIGNAL_UNAVAILABLE` | a signal couldn't be fetched (coverage gap) | LOW |
+
+On `hf://` scans, anything in this table that already fails or blocks is
+decided **before the model is downloaded**, as are model-name, publisher,
+origin, signing and hash-denylist rules. See
+[Hub scans](../README.md#hub-scans-pinned-decided-early-re-checked).
+
+To **require pinned Hub revisions**, set `PURSER_HF_REQUIRE_PINNED=1` and add:
+
+```yaml
+rules:
+  - id: HF_REVISION_UNPINNED
+    action: deny        # hf://org/model without --revision <commit> is BLOCKED
+```
 
 For example, to **require documented models** — block anything without a model
 card (with the attestation gate enabled and scanning via `hf://`):

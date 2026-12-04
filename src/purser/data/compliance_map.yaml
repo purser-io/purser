@@ -116,7 +116,8 @@ rules:
     controls: [nist-ai-rmf:MAP-4, eu-ai-act:AnnexIV-9]
 
   # Provenance: signatures, Sigstore identity, trust store.
-  - prefixes: [SIGNATURE_, SIGSTORE_, PROVENANCE_]
+  - prefixes: [SIGNATURE_, SIGSTORE_, PROVENANCE_, HF_NAMESPACE_, HF_REPO_,
+               HF_REVISION_]
     controls: [nist-ai-rmf:MAP-4, eu-ai-act:AnnexIV-5]
 
   # Model-card / eval attestation gate — documentation and metrics, not

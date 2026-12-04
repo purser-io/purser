@@ -98,7 +98,7 @@ and K3s recipes.
 - [Using Purser](#using-purser) · [What it detects](#what-it-detects) · [How Purser compares](#how-purser-compares)
 - [Policy engine](#policy-engine) · [Verified provenance](#verified-provenance-model-signing) · [Authentication](#authentication-and-api-keys)
 - [Install & CLI](#install-and-cli-usage) · [REST API](#rest-api) · [Observability](#observability)
-- [Quickstart](#quickstart--60-seconds-no-clone) · [Homelab](docs/homelab.md) · [ML-BOM](#ai-bill-of-materials-ml-bom) · [Compliance](#compliance-mapping) · [Docker](#docker) · [Deep analysis](#deep-analysis-optional-companion) · [Signal sources](#signal-sources-upstream-intelligence) · [Supply chain](#supply-chain-of-purser-itself) · [Kubernetes](#kubernetes)
+- [Quickstart](#quickstart--60-seconds-no-clone) · [Homelab](docs/homelab.md) · [ML-BOM](#ai-bill-of-materials-ml-bom) · [Compliance](#compliance-mapping) · [Docker](#docker) · [Deep analysis](#deep-analysis-optional-companion) · [Hub scans](#hub-scans-pinned-decided-early-re-checked) · [Signal sources](#signal-sources-upstream-intelligence) · [Supply chain](#supply-chain-of-purser-itself) · [Kubernetes](#kubernetes)
 - [Security model](#security-model) · [Development](#development) · [Docs & security](#roadmap-and-security-posture) · [Contributing](#contributing) · [License](#license)
 
 ## Using Purser
@@ -433,6 +433,9 @@ purser scan ./model-dir --format cyclonedx -o mlbom.json                # Cyclon
 purser policy-check policies/strict.yaml
 purser origins deepseek-ai
 purser update-intel                    # refresh loader-CVE intel (no upgrade needed)
+purser scan hf://org/model --revision <commit-sha>   # pin the scan to one commit
+purser recheck --store approved.txt    # do past approvals still stand today?
+purser hub-identities                  # repositories recorded for namespace-reuse checks
 ```
 
 Exit codes: `0` pass/warn · `1` findings ≥ fail threshold · `2` blocked by
@@ -476,6 +479,9 @@ curl -H "X-API-Key: $PURSER_API_KEY" \
 | `PURSER_EXFIL_XOR` | `1` | `0`/`false` disables single-byte-XOR de-obfuscation of embedded payloads. |
 | `PURSER_ENABLE_HF` | `0` | Must be `1`/`true` to enable `POST /v1/scan/huggingface`. |
 | `PURSER_HF_ALLOWLIST` | *(empty)* | Comma-separated `org/` or `org/repo` prefixes permitted for the HF endpoint once enabled. |
+| `PURSER_HF_PREFLIGHT` | `1` | `0` disables the [pre-download decision](#hub-scans-pinned-decided-early-re-checked): every Hub scan downloads the repo even when its metadata already fails the policy. The revision is still resolved and pinned. |
+| `PURSER_HF_REQUIRE_PINNED` | `0` | `1` reports a Hub scan of a moving ref (`main`, a branch, a tag) as a LOW `HF_REVISION_UNPINNED` finding; add `rules: [{id: HF_REVISION_UNPINNED, action: deny}]` to block it. |
+| `PURSER_HUB_LEDGER` | `~/.purser/hub_identities.json` | Where repository identities are remembered for namespace-reuse detection. Point at persistent storage in a container; `off` disables the record (and the check). |
 | `PURSER_ENABLE_DEEP` | `0` | Must be `1`/`true` to run the deep-analysis companion (see below). |
 | `PURSER_DEEP_URL` | *(empty)* | Base URL of the `purser-deep` service. If enabled but empty, the core runs the analyzers in-process when the package is importable. |
 | `PURSER_SIGNALS` | `1` | Disables all [signal sources](#signal-sources-upstream-intelligence) when falsy (`0`/`false`/`no`/`off`). Network-using built-ins run only on hub-fetched scans; the offline `loader-cves` source runs on every scan; third-party plugins decide their own applicability. |
@@ -487,7 +493,7 @@ curl -H "X-API-Key: $PURSER_API_KEY" \
 | `PURSER_INTEL_URL` | *(project repo)* | URL `purser update-intel` fetches the dataset from — point at an internal mirror. |
 | `PURSER_INTEL_DIR` | `~/.purser` | Where `update-intel` installs the dataset (scans prefer it over the vendored copy). |
 | `PURSER_CARD_ATTESTATIONS` | `0` | `1`/`true`/`yes`/`on` enables the opt-in model-card / eval-attestation gate on hub scans. Distinct from the generic per-source gate `PURSER_SIGNAL_CARD_ATTESTATIONS` — both must be enabled for the gate to run. |
-| `PURSER_AUTO_APPROVE` | `0` | `1` auto-populates the admission webhook's approved-digest list from verdicts: verdicts in `PURSER_AUTO_APPROVE_VERDICTS` (default `PASS`) approve each scanned file's sha256; FAIL/BLOCKED revokes. |
+| `PURSER_AUTO_APPROVE` | `0` | `1` auto-populates the admission webhook's approved-digest list from verdicts: verdicts in `PURSER_AUTO_APPROVE_VERDICTS` (default `PASS`) approve each scanned file's sha256; FAIL/BLOCKED revokes. Each entry records its source (`hf://org/name@<commit>` for Hub scans) so `purser recheck` can re-evaluate it later. |
 | `PURSER_APPROVALS_PATH` | *(unset)* | File backend for auto-approval (the exact format the webhook reads — commit/sync it into the ConfigMap via GitOps). |
 | `PURSER_APPROVALS_CONFIGMAP` | *(unset)* | In-cluster backend: name of the ConfigMap to patch via the K8s API (ServiceAccount token; the Helm chart's `admission.autoApprove.enabled` wires this + RBAC). Also: `_KEY` (default `approved.txt`), `_NAMESPACE`. |
 | `PURSER_SCAN_ROOT` | `/models` | Path-scan confinement root. |
@@ -728,6 +734,83 @@ a strong second opinion, not a gate on their own. They do **not** detect
 model-evaluation tooling and stays out of scope. CVE feeds and volumetric-DoS
 protection are also out of scope (use an edge WAF / scanner platform).
 
+## Hub scans: pinned, decided early, re-checked
+
+Three things happen on every `hf://` scan (CLI) and `POST /v1/scan/huggingface`
+that the Hub itself does not do for you. The sourced comparison is in
+[docs/huggingface-already-scans.md](docs/huggingface-already-scans.md).
+
+**1. The scan is pinned and says what it covered.** Purser asks the Hub which
+commit the requested revision points at, downloads exactly that commit, and
+records it:
+
+```console
+$ purser scan hf://org/model
+Revision: 607a30d783df… (moving ref `main` — pin with --revision 607a30d783df…)
+```
+
+The report carries it under `metadata.hf` (`resolved_revision`, `pinned`,
+`repo_oid`, `created_at`). Set `PURSER_HF_REQUIRE_PINNED=1` to make a scan of
+a moving ref a finding (`HF_REVISION_UNPINNED`, LOW) that a policy can deny.
+
+The same metadata identifies the *repository*, not just its name. The first
+scan of a repo id records the Hub's repository object id; a later scan that
+finds a different repository behind the same id (a deleted or transferred
+namespace registered again) fails with `HF_NAMESPACE_REUSED` (HIGH) until you
+accept it with `purser hub-identities --forget org/model`. An id the Hub is
+redirecting after a rename is reported as `HF_REPO_REDIRECTED` (LOW). This is
+trust on first use: it starts protecting you at your first scan, and the
+record must live on persistent storage (`PURSER_HUB_LEDGER`).
+
+**2. The decision is made before the download where it can be.** Model name
+rules, publisher and origin rules, `require_signed`, denylisted content hashes
+(the Hub publishes each LFS file's SHA-256) and upstream `unsafe` verdicts are
+all knowable from metadata. When they already produce `FAIL` or `BLOCKED`,
+Purser stops there and fetches no model file:
+
+```console
+$ purser scan hf://mcpotato/42-eicar-street
+Decided before download: 9 file(s) listed, none fetched (--no-preflight to download and scan anyway)
+Verdict:  FAIL
+```
+
+Two limits keep this sound. Metadata can block but never clear: a listing that
+raises nothing is downloaded and scanned as before. And when a repo contains a
+signature or provenance file, the rules those files can change (publisher,
+origin, signing, identity) wait for the full scan. `--no-preflight` or
+`PURSER_HF_PREFLIGHT=0` always downloads. The report marks an early decision
+with `metadata.preflight.decided: true` and lists the repo's files with format
+`not-downloaded`.
+
+**3. Past approvals are re-checked.** An approval is a point-in-time decision;
+the Hub rescans, feeds grow and policies change afterwards.
+
+```bash
+purser recheck --store approved.txt             # report; exit 1 if anything would be revoked
+purser recheck --store approved.txt --revoke    # remove those digests from the store
+purser recheck --policy policies/strict.yaml --format json -o recheck.json
+```
+
+For every approved digest `recheck` consults the policy's known-bad hashes
+(including `denylist.files` feeds). For approvals that came from a Hub scan it
+also re-evaluates today's policy over the Hub's current metadata for the
+recorded commit: fresh upstream verdicts, name and publisher rules, repository
+identity. Nothing is downloaded unless you pass `--full`, which re-scans each
+source as well.
+
+| Status | Meaning |
+|---|---|
+| `ok` | would still be approved |
+| `revoke` | would not be approved today (`--revoke` removes it) |
+| `attention` | the source is gone, disabled or unreachable; reported, never revoked automatically |
+| `unverified` | no Hub source recorded (a local or uploaded file); only the hash denylist applied |
+
+Without `--store` it uses the store auto-approval writes to
+(`PURSER_APPROVALS_PATH` or `PURSER_APPROVALS_CONFIGMAP`), so the same command
+works as a scheduled job next to the admission webhook. Approvals recorded
+before this feature carry no commit and are checked against the repository's
+current default branch.
+
 ## Signal sources (upstream intelligence)
 
 As a control plane, Purser's verdict aggregates **signals** — and external
@@ -760,6 +843,12 @@ Two rules keep this honest:
   finding rather than silently missing coverage. Third-party plugins you
   install can add their own network paths — audit a plugin before enabling it,
   and pin `PURSER_SIGNAL_<NAME>=0` for any you don't want.
+
+**Built-in: Hub repository identity** (`hf-identity`). Reads the metadata the
+Hub scan path already fetched (no request of its own) and reports
+`HF_NAMESPACE_REUSED`, `HF_REPO_REDIRECTED` and the opt-in
+`HF_REVISION_UNPINNED`; see
+[Hub scans](#hub-scans-pinned-decided-early-re-checked).
 
 **Built-in: model-card / eval-attestation gate** (`card-attestations`,
 **opt-in**: `PURSER_CARD_ATTESTATIONS=1`). For organizations that want models

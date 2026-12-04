@@ -12,12 +12,12 @@ from rich.table import Table
 from purser import __version__
 from purser.core import approvals
 from purser.core.findings import ScanReport, Severity
-from purser.core.hf import HFNotAvailable, download_repo, parse_hf_uri
+from purser.core.hf import HFNotAvailable, parse_hf_uri
+from purser.core.hubscan import scan_hub_repo
 from purser.core.mlbom import to_cyclonedx
 from purser.core.policy import Policy, PolicyError
 from purser.core.provenance import origin_db
 from purser.core.scanner import EXIT_CODES, scan_target
-from purser.signals import SignalContext
 from purser.core.signing import (
     SigningError,
     generate_keypair,
@@ -62,6 +62,18 @@ def _render_table(report: ScanReport) -> None:
     console.print(f"\n[bold]Target:[/] {report.target}")
     if report.metadata.get("repo_id"):
         console.print(f"[bold]Repo:[/] {report.metadata['repo_id']}")
+    hf = report.metadata.get("hf") or {}
+    if hf.get("resolved_revision"):
+        requested = hf.get("requested_revision") or "main"
+        pin = ("[green]pinned[/]" if hf.get("pinned") else
+               f"[yellow]moving ref `{requested}`[/] — pin with "
+               f"--revision {hf['resolved_revision']}")
+        console.print(f"[bold]Revision:[/] {hf['resolved_revision']} ({pin})")
+    pre = report.metadata.get("preflight") or {}
+    if pre.get("decided"):
+        console.print(f"[bold]Decided before download:[/] "
+                      f"{pre.get('files_listed', 0)} file(s) listed, none "
+                      "fetched (--no-preflight to download and scan anyway)")
     if report.provenance_verified:
         prov = "[bold green]✓ signature-verified[/]"
     else:
@@ -70,7 +82,8 @@ def _render_table(report: ScanReport) -> None:
                   f"    [bold]Publisher:[/] {report.publisher or '-'}"
                   f"    [bold]Origin:[/] {report.origin or 'unknown'}"
                   f" ({prov})")
-    console.print(f"[bold]Files scanned:[/] {len(report.files)}"
+    scanned = 0 if pre.get("decided") else len(report.files)
+    console.print(f"[bold]Files scanned:[/] {scanned}"
                   f"    [bold]Duration:[/] {report.duration_seconds:.2f}s")
 
     findings = report.all_findings
@@ -164,40 +177,40 @@ def scan(
     fmt: str = typer.Option("table", "--format", "-f",
                             help="Output: table | json | sarif | cyclonedx"),
     output: str = typer.Option(None, "--output", "-o", help="Write report to file"),
-    revision: str = typer.Option(None, "--revision", help="HF revision when scanning hf:// targets"),
+    revision: str = typer.Option(None, "--revision", help="HF revision when scanning hf:// targets (a commit SHA pins the scan)"),
+    no_preflight: bool = typer.Option(False, "--no-preflight", help="hf:// only: always download and scan, even when Hub metadata alone already fails the policy"),
 ):
     """Scan a model artifact, directory, or HuggingFace repo."""
     pol = _load_policy(policy)
-    hf_repo = parse_hf_uri(target)              # only hf:// triggers a download
-    repo_id = hf_repo or repo_id_opt            # logical id for policy matching
-    local_target = Path(target)
+    hf_repo = parse_hf_uri(target)              # only hf:// touches the network
     if hf_repo is not None:
+        # Progress goes to stderr so `--format json` on stdout stays parseable.
+        status = Console(stderr=True)
         try:
-            console.print(f"Downloading [bold]{hf_repo}[/] from HuggingFace Hub…")
-            local_target = download_repo(hf_repo, revision=revision)
+            report = scan_hub_repo(
+                hf_repo, policy=pol, revision=revision, origin=origin,
+                publisher=publisher,
+                preflight=False if no_preflight else None,
+                notify=status.print)
         except HFNotAvailable as exc:
             console.print(f"[bold red]{exc}[/]")
             raise typer.Exit(3)
         except Exception as exc:
             console.print(f"[bold red]Download failed:[/] {exc}")
             raise typer.Exit(3)
-
-    signal_ctx = None
-    if hf_repo is not None:
-        signal_ctx = SignalContext(repo_id=hf_repo, revision=revision,
-                                   source="huggingface")
-    report = scan_target(local_target, policy=pol, origin=origin,
-                         publisher=publisher, repo_id=repo_id,
-                         signal_context=signal_ctx)
+    else:
+        report = scan_target(Path(target), policy=pol, origin=origin,
+                             publisher=publisher, repo_id=repo_id_opt)
     approvals.maybe_record(report)
     if summary := report.metadata.get("approvals"):
+        # Keep machine-readable stdout clean: the note goes to stderr unless
+        # the human-readable table was asked for.
+        out = console if fmt == "table" else Console(stderr=True)
         if "error" in summary:
-            console.print(f"[yellow]Approvals: {summary['error']}[/]")
+            out.print(f"[yellow]Approvals: {summary['error']}[/]")
         else:
-            console.print(f"Approvals: {summary['action']} "
-                          f"{len(summary['digests'])} digest(s) → {summary['store']}")
-    if hf_repo is not None:
-        report.target = target
+            out.print(f"Approvals: {summary['action']} "
+                      f"{len(summary['digests'])} digest(s) → {summary['store']}")
     _emit(report, fmt, output)
     from purser.core.intel import staleness_hint
     if fmt == "table" and (hint := staleness_hint()):
@@ -337,6 +350,126 @@ def update_intel(
     console.print(f"[green]Updated[/] {summary['path']} — "
                   f"{summary['entries']} entries, refreshed {summary['refreshed']} "
                   f"(from {summary['url']})")
+
+
+def _short_source(source: str | None) -> str:
+    """`hf://org/name@<40-hex>` with the commit abbreviated, for the table."""
+    if not source:
+        return "-"
+    ref, _, rev = source.partition("@")
+    return f"{ref}@{rev[:12]}" if rev else ref
+
+
+_RECHECK_STYLE = {"ok": "green", "revoke": "bold red",
+                  "attention": "yellow", "unverified": "dim"}
+
+
+@app.command()
+def recheck(
+    policy: str = typer.Option(None, "--policy", "-p", help="Path to policy YAML"),
+    store: str = typer.Option(None, "--store", help="Approved-digests file (default: the store configured by PURSER_APPROVALS_PATH / PURSER_APPROVALS_CONFIGMAP)"),
+    revoke: bool = typer.Option(False, "--revoke", help="Remove digests that would no longer be approved (default: report only)"),
+    full: bool = typer.Option(False, "--full", help="Also re-download and re-scan each Hub source (slow; needs purser[hf])"),
+    fmt: str = typer.Option("table", "--format", "-f", help="Output: table | json"),
+    output: str = typer.Option(None, "--output", "-o", help="Write the JSON result to file"),
+):
+    """Re-check already-approved model digests against today's intelligence.
+
+    Compares every approved digest with the policy's known-bad denylist and,
+    for approvals that came from a HuggingFace scan, re-evaluates the policy
+    over the Hub's current metadata for that exact commit (fresh upstream scan
+    verdicts, name/publisher rules, repository identity) — no model download.
+
+    Exit codes: 0 every approval still stands · 1 one or more would be (or
+    were) revoked · 3 error.
+    """
+    from purser.core import recheck as rc
+
+    pol = _load_policy(policy)
+    backend = approvals.FileApprovals(store) if store else approvals.configured_store()
+    if backend is None:
+        console.print("[bold red]No approvals store:[/] pass --store or set "
+                      "PURSER_APPROVALS_PATH / PURSER_APPROVALS_CONFIGMAP")
+        raise typer.Exit(3)
+    try:
+        result = rc.recheck(backend, pol, full=full)
+        if revoke:
+            rc.apply_revocations(backend, result)
+    except Exception as exc:
+        console.print(f"[bold red]Recheck failed:[/] {exc}")
+        raise typer.Exit(3)
+
+    doc = result.to_dict()
+    if output:
+        Path(output).write_text(json.dumps(doc, indent=2))
+    if fmt == "json":
+        if not output:
+            print(json.dumps(doc, indent=2))
+    else:
+        console.print(f"\n[bold]Store:[/] {result.store}    [bold]Policy:[/] "
+                      f"{result.policy}    [bold]Hub sources checked:[/] "
+                      f"{result.sources_checked}")
+        if result.items:
+            table = Table(expand=False)
+            table.add_column("Status", no_wrap=True)
+            table.add_column("Digest", no_wrap=True)
+            table.add_column("Source", overflow="fold")
+            table.add_column("Why", overflow="fold")
+            order = {"revoke": 0, "attention": 1, "unverified": 2, "ok": 3}
+            for it in sorted(result.items, key=lambda i: order[i.status]):
+                table.add_row(
+                    f"[{_RECHECK_STYLE[it.status]}]{it.status}[/]",
+                    it.digest[:16] + "…", _short_source(it.source),
+                    "; ".join(it.reasons) or "-")
+            console.print(table)
+        else:
+            console.print("The store holds no approved digests.")
+        counts = doc["counts"]
+        console.print("[bold]Counts:[/] " + "  ".join(
+            f"{k}={v}" for k, v in counts.items()))
+        n = counts["revoke"]
+        if n and revoke:
+            console.print(f"[bold red]Revoked {n} digest(s).[/]")
+        elif n:
+            console.print(f"[bold yellow]{n} digest(s) would be revoked.[/] "
+                          "Re-run with --revoke to remove them.")
+    raise typer.Exit(1 if result.revocable else 0)
+
+
+@app.command("hub-identities")
+def hub_identities(
+    forget: str = typer.Option(None, "--forget", help="Drop the recorded identity for this repo id, accepting whatever the Hub serves there next"),
+):
+    """Show (or reset) the repository identities recorded for hf:// scans.
+
+    The first scan of a repo id records which Hub repository it is; a later
+    scan that finds a different repository at the same id raises
+    HF_NAMESPACE_REUSED until the record is reset here."""
+    from purser.signals import hf_identity
+
+    path = hf_identity.ledger_path()
+    if path is None:
+        console.print("[yellow]The identity ledger is disabled "
+                      "(PURSER_HUB_LEDGER=off).[/]")
+        raise typer.Exit(1)
+    if forget:
+        n = hf_identity.forget(forget, path)
+        console.print(f"Forgot {n} record(s) for {forget} in {path}")
+        raise typer.Exit(0 if n else 1)
+    repos = hf_identity.load_ledger(path)
+    console.print(f"[bold]Ledger:[/] {path}")
+    if not repos:
+        console.print("No repositories recorded yet.")
+        return
+    table = Table()
+    for col in ("Repo id", "Created", "First seen", "Last commit"):
+        table.add_column(col)
+    for key in sorted(repos):
+        e = repos[key]
+        table.add_row(key.split("|", 1)[-1], str(e.get("created_at") or "-"),
+                      str(e.get("first_seen") or "-"),
+                      str(e.get("last_sha") or "-")[:12])
+    console.print(table)
 
 
 @app.command()

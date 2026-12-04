@@ -11,7 +11,7 @@ from __future__ import annotations
 import threading
 
 from purser import __version__
-from purser.core.findings import ScanReport
+from purser.core.findings import NOT_DOWNLOADED, ScanReport
 
 _LOCK = threading.Lock()
 
@@ -68,6 +68,8 @@ def record_scan(report: ScanReport) -> None:
             if count:
                 _sev[sev] = _sev.get(sev, 0) + count
         for fr in report.files:
+            if fr.format == NOT_DOWNLOADED:
+                continue  # listed by a registry, never fetched or scanned
             _fmt[fr.format] = _fmt.get(fr.format, 0) + 1
             _bytes += max(0, fr.size)
             if fr.error:

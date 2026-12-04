@@ -85,6 +85,18 @@ used as a gate — in CI, over the API, and at Kubernetes admission.
    approvals ConfigMap (never a ClusterRole); and every action is recorded in
    `metadata.approvals` + the audit log. Treat auto-approval as a policy
    decision: keep it off where a human review step is the point.
+7. *Hub metadata → early decision, identity record.* Hub scans make one
+   metadata request before any download and may end on it. That response is
+   **only ever used to reject**: a metadata-only verdict is honoured when it is
+   `FAIL`/`BLOCKED` and otherwise discarded in favour of a full scan, so a
+   lying or spoofed endpoint can cause over-blocking, not a false pass. Rules
+   that a signature or provenance file inside the repo could change are not
+   decided early when such a file is listed. The download is pinned to the
+   commit the metadata named. The namespace-reuse check is **trust on first
+   use** against a local, unsigned ledger (`PURSER_HUB_LEDGER`): it cannot see
+   a takeover that predates the first scan, and anyone who can write that file
+   can silence it. `purser recheck` reports by default, removes
+   approvals only with `--revoke`, and never adds one.
 
 **Primary guarantee — models are never executed or extracted:**
 - Pickle streams are parsed statically with `pickletools.genops`

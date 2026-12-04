@@ -52,7 +52,7 @@ from typing import Any
 
 import yaml
 
-from purser.core.findings import Finding, ScanReport, Severity, Verdict
+from purser.core.findings import NOT_DOWNLOADED, Finding, ScanReport, Severity, Verdict
 
 _HEX64 = re.compile(r"(?:sha256:)?([a-fA-F0-9]{64})")
 
@@ -363,7 +363,8 @@ class Policy:
                 # Auxiliary files (unknown blobs, archives, bundled source, and
                 # config) are judged by their findings, not format-allowlisted —
                 # otherwise every repo's modeling.py would trip an allowlist.
-                if fmt in ("unknown", "archive", "python_source", "hf_config"):
+                if fmt in ("unknown", "archive", "python_source", "hf_config",
+                           NOT_DOWNLOADED):
                     continue
                 in_list = fmt in self.formats_list
                 if (self.formats_mode == "blocklist" and in_list) or (

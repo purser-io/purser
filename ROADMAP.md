@@ -133,6 +133,51 @@ orchestrates detection rather than competing on it.
      its lighter bar (traction ≈ ≥300 stars + a backing org/Crunchbase) isn't met
      yet, and it's independent of the hosting track above.
 
+### Beyond the Hub: what Purser adds on top of Hugging Face
+
+Hugging Face detects and labels the files it hosts. It does not decide,
+enforce, remember, or cover anything that is not on the Hub. Purser already
+covers the first-order gaps (an exit-code verdict, local and air-gapped scans,
+a policy, signing, the admission webhook — see
+[`docs/huggingface-already-scans.md`](docs/huggingface-already-scans.md)).
+This is the plan for the rest, ordered by value for effort (assessed
+2026-12-03 against the live Hub API). It runs alongside the numbered list
+above rather than replacing it; item 7 here *is* the remaining half of #2.
+
+| # | Add | Why the Hub does not cover it | Size | Status |
+|---|---|---|---|---|
+| 1 | **Pin and record the resolved revision; flag namespace reuse** | The Hub API returns the commit, the repository object id and its creation time, but a scan of `hf://org/model` followed a moving `main` and recorded none of it. | Small | **Shipped** — `core/hub.py`, `signals/hf_identity.py`. Every Hub scan downloads the resolved commit and records it (`metadata.hf`); `HF_NAMESPACE_REUSED` (trust-on-first-use ledger), `HF_REPO_REDIRECTED`, opt-in `HF_REVISION_UNPINNED`. |
+| 2 | **Decide before downloading** | A scan pulled the whole repo and only then evaluated the policy, although name, publisher, denylisted LFS hashes and upstream `unsafe` verdicts are all in one metadata response. | Small–medium | **Shipped** — `core/hubscan.py`. A metadata-only `FAIL`/`BLOCKED` ends the scan with nothing fetched; metadata never passes a model; provenance-dependent rules wait when the repo lists a signature/provenance file. `--no-preflight` / `PURSER_HF_PREFLIGHT=0`. |
+| 3 | **Re-check what was already approved** | The Hub rescans over time, but nothing tells you that a model you deployed last month is flagged now (its webhooks carry no scan events). | Medium | **Shipped** — `core/recheck.py`, `purser recheck [--revoke] [--full]`. Approval notes now record `hf://org/name@<commit>`. |
+| 4 | **Publish an open known-bad hash feed** | When the Hub deletes a malicious repo the evidence goes with it, and a local copy stays "clean". Harvest upstream `unsafe` verdicts with their SHA-256s into a feed for the `denylist.files` mechanism that already ships. No such open feed exists. | Medium, ongoing | Candidate |
+| 5 | **Policy on licence, gating and lineage** | Hugging Face states that approved licences are left to the user. The policy has no licence dimension, and `base_model` is unused, so "only quantisations from publishers I trust" cannot be expressed. | Small | Candidate |
+| 6 | **Sources beyond the Hub, plus a scan cache** | `s3://`, OCI and MLflow-registry targets, with results cached by `(sha256, scanner version, policy hash)`. This is the "private models, internal registries" gap, and re-scanning unchanged multi-GB files is the likeliest reason a pilot drops Purser. | Medium | Candidate |
+| 7 | **Signed verdict attestations** | A cosign attestation per digest ("PASS under policy Y") lets Kyverno/OPA shops enforce Purser's verdict without its webhook. | Medium | Planned (= *Recommended next* #2, remaining part) |
+| 8 | **A gating pull-through proxy** | Enforcement is CI and Kubernetes only; a laptop `from_pretrained` or `ollama pull` bypasses it. An `HF_ENDPOINT`-compatible mirror that serves only approved digests would make "a flag is not a gate" true everywhere. | Large | Candidate — not before 3 and 6 have settled |
+
+Deliberately **not** on this list: deeper detection for its own sake (the Hub
+already runs four scanners, and Purser ingests their verdicts) and behavioural
+evaluation of weights (neither side can do that statically).
+
+**Follow-ups left open by items 1–3:**
+
+- **Scheduled recheck in the Helm chart.** `purser recheck --revoke` is a CLI
+  command today; a `CronJob` template next to the admission webhook (reusing
+  the approvals ConfigMap Role) would make it turnkey in-cluster.
+- **A shared, persistent identity ledger.** The ledger is a local file. API
+  replicas each keep their own, and lose it at restart unless
+  `PURSER_HUB_LEDGER` points at a volume. A ConfigMap backend like the
+  approvals store's would fix both.
+- **Sources for non-Hub approvals.** `recheck` can only re-evaluate approvals
+  that came from a Hub scan; local and uploaded files get the hash-denylist
+  check only. Depends on item 6.
+- **Skip the download for already-approved content.** Considered and
+  rejected for now: small files (configs, bundled Python) are plain git blobs
+  with no SHA-256 in the listing, so a listing cannot prove a repo is entirely
+  approved content. Revisit with the scan cache in item 6.
+- **Notification.** `recheck` exits 1 and writes JSON; wiring that to an
+  alert (a metric and a `PrometheusRule`) is not done.
+
 *(Real-world validation + published benchmark — formerly #1 — is now complete:
 the Phase-1 known-answer harness, Phase-2 peer comparison (`compare.py`), Phase-3
 adversarial evasion suite (`evasion.py`), and a scheduled CI job that gates on
@@ -196,7 +241,7 @@ intelligence and (b) **provenance/attestation** depth and interop.
 | **Loader-CVE mapping (OSV/GHSA, offline)** — **promoted to Recommended next #3** | No feed of malicious *models* exists, but framework/parser CVEs do: map a detected format + declared version to known load-time RCEs (`.keras`/`.h5` CVE-2025-9906/-9905 `safe_mode` bypass, Keras Lambda CVE-2024-3660, llama.cpp GGUF parser CVEs; CWE-502 class). Ingest bulk **OSV-JSON** (`ossf/osv-schema`, CC-BY-4.0) or the GHSA mirror **offline**; emit "load-unsafe under `<framework> <version>`". Also flags OSV `MAL-` malicious-*package* records against bundled deps. Build as a `purser.signals` source — offline, so it also breaks the signals-are-hub-only limitation. |
 | **MITRE ATLAS technique tagging** — **SHIPPED** | Done: `atlas:AML.T####` tags appended to findings from a vendored rule-id → technique mapping (`data/atlas_map.yaml`; T0011 / T0025 / T0018 / T0010.003). Enrichment only, `PURSER_ATLAS=0` disables. Remaining refinement: refresh the mapping from `mitre-atlas/atlas-data` releases. |
 | **Known-bad denylist + refresh** — **SHIPPED** | Done: a first-class `denylist:` policy block — SHA-256 content hashes, publisher globs, repo globs (always `BLOCK`), and `denylist.files` external hash feeds re-read per evaluation (refresh like AV signatures, no policy reload). Remaining opportunity: **seeding an open malicious-model hash/IOC feed** to populate it from — that market gap is still real. |
-| **Unpinned-revision and namespace-reuse signals (`hf://`)** | Two Hub risks Purser limits today only through digest-bound approval: (a) a scan of `hf://org/model` at a moving `main` — surface a finding unless `--revision` is a commit SHA, and record the resolved SHA in the report; (b) **model namespace reuse** (Unit 42, Sept 2025) — an author name deleted/transferred and re-registered. Candidate signal: compare the repo's author/creation metadata against a previously recorded value for the same repo id. |
+| **Unpinned-revision and namespace-reuse signals (`hf://`)** — **SHIPPED** | Done as item 1 of *Beyond the Hub* above: the resolved commit is downloaded and recorded on every Hub scan; `HF_REVISION_UNPINNED` is opt-in (`PURSER_HF_REQUIRE_PINNED=1`) so a default scan of `main` keeps its verdict; namespace reuse compares the Hub's repository object id (creation time as fallback) with a trust-on-first-use record. Remaining: a shared/persistent ledger backend. |
 | **Signed AIBOM (model bill-of-materials)** | Extend the CycloneDX SBOM (today: the *package*) to a signed **model AIBOM** — files, hashes, formats, detected code surfaces, provenance/identity, verdict — as a cosign attestation. The static-provenance answer to W&B lineage (checksum/tamper-only, no signing) and to HiddenLayer's "AIBOM" marketing — but open and signed. |
 | **Provenance interop (W&B / registry)** | Read a W&B **Artifact manifest + digest + lineage DAG** (open-source SDK, no execution) as a provenance signal, and ship a **W&B Automations → webhook** gate recipe: scan on new version/alias, block promotion to a **protected alias** (`Production`) on FAIL. Generalizes to any registry with a promotion webhook. |
 | **Model-card / eval-attestation gate — remaining refinements** | The v1 gate **shipped** (see *Recently shipped* and *Planned — `purser-eval` companion*: opt-in `card-attestations` source). Left here: **score floors / coverage expressions** (needs a policy dimension), **hash cross-checks** of card-referenced files, non-HF card formats (eval-results files, Seekr-style test cards). |
@@ -273,6 +318,16 @@ live under *Candidates — detection depth* above.
 
 Moved out of the roadmap now that they're done (see [`CHANGELOG.md`](CHANGELOG.md)
 for per-release detail):
+
+- **Hub scans: pinned, decided early, re-checked** (items 1–3 of *Beyond the
+  Hub*). One metadata call before any download resolves the revision to a
+  commit (downloaded and recorded), identifies the repository
+  (`HF_NAMESPACE_REUSED` / `HF_REPO_REDIRECTED` / opt-in
+  `HF_REVISION_UNPINNED`, signal source `hf-identity`), and lets a
+  metadata-only `FAIL`/`BLOCKED` end the scan with nothing fetched.
+  `purser recheck` re-evaluates approved digests against today's upstream
+  verdicts, policy and hash denylist without downloading, and `--revoke`
+  removes what no longer stands.
 
 - **Pluggable signal sources + HF upstream verdicts:** a `purser.signals`
   subsystem where external intelligence plugs into the policy engine as a

@@ -7,6 +7,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+# `FileResult.format` for a file known only from a registry listing: its name,
+# size and (sometimes) digest are known, its bytes were never fetched.
+NOT_DOWNLOADED = "not-downloaded"
+
+
 class Severity(enum.IntEnum):
     INFO = 0
     LOW = 1
