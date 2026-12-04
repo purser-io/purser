@@ -10,8 +10,14 @@ class HFNotAvailable(RuntimeError):
     pass
 
 
-def download_repo(repo_id: str, revision: str | None = None, token: str | None = None) -> Path:
-    """Snapshot-download a HF model repo for scanning. Returns the local path."""
+def download_repo(repo_id: str, revision: str | None = None, token: str | None = None,
+                  cache_dir: str | None = None) -> Path:
+    """Snapshot-download a HF model repo for scanning. Returns the local path.
+
+    Pass `cache_dir` to own the download directory (and delete it afterwards):
+    the returned snapshot path holds symlinks into that directory's blob
+    store, so removing only the snapshot leaves the model bytes behind.
+    """
     try:
         from huggingface_hub import snapshot_download
     except ImportError as exc:
@@ -22,7 +28,7 @@ def download_repo(repo_id: str, revision: str | None = None, token: str | None =
         repo_id=repo_id,
         revision=revision,
         token=token,
-        cache_dir=tempfile.mkdtemp(prefix="purser-hf-"),
+        cache_dir=cache_dir or tempfile.mkdtemp(prefix="purser-hf-"),
     )
     return Path(local)
 

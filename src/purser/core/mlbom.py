@@ -226,6 +226,13 @@ def to_cyclonedx(report: ScanReport) -> dict:
             ("purser:signer-identity", ",".join(signers)),
             ("purser:files-scanned", len(report.files)),
             ("purser:target", report.target),
+            # Declared in the model card — the publisher's claim, not verified.
+            ("purser:declared-license",
+             ",".join((report.metadata.get("card") or {}).get("licenses") or [])),
+            ("purser:declared-base-model",
+             ",".join((report.metadata.get("card") or {}).get("base_models") or [])),
+            ("purser:hub-revision",
+             (report.metadata.get("hf") or {}).get("resolved_revision")),
         ]),
     }
     if report.started_at:

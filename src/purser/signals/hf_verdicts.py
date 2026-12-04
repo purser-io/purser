@@ -183,8 +183,12 @@ class HFVerdictsSource:
         if ctx.revision:
             url += f"/revision/{urllib.parse.quote(ctx.revision, safe='')}"
         url += "?securityStatus=true"
+        # The Hub scan path has already fetched this for the same commit;
+        # a second request would only add a way to fail.
+        fetched = getattr(ctx.extra.get("hub_info"), "security", None)
         try:
-            body = _request_json(url)
+            body = ({"securityRepoStatus": fetched} if isinstance(fetched, dict)
+                    else _request_json(url))
         except (urllib.error.URLError, OSError, ValueError,
                 json.JSONDecodeError) as exc:
             return [unavailable_finding(

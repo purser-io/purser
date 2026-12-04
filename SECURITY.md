@@ -85,6 +85,33 @@ used as a gate — in CI, over the API, and at Kubernetes admission.
    approvals ConfigMap (never a ClusterRole); and every action is recorded in
    `metadata.approvals` + the audit log. Treat auto-approval as a policy
    decision: keep it off where a human review step is the point.
+7. *Hub metadata → early decision, identity record.* Hub scans make one
+   metadata request before any download and may end on it. That response is
+   **only ever used to reject**: a metadata-only verdict is honoured when it is
+   `FAIL`/`BLOCKED` and otherwise discarded in favour of a full scan, so a
+   lying or spoofed endpoint can cause over-blocking, not a false pass. Rules
+   that a signature or provenance file inside the repo could change are not
+   decided early when such a file is listed. The download is pinned to the
+   commit the metadata named. The namespace-reuse check is **trust on first
+   use** against a local, unsigned ledger (`PURSER_HUB_LEDGER`): it cannot see
+   a takeover that predates the first scan, and anyone who can write that file
+   can silence it. A ledger that exists but cannot be read is reported
+   as a coverage gap and never treated as empty. `purser recheck` reports by
+   default, removes approvals only with `--revoke`, never adds one, and does
+   not revoke on a Hub outage or a missing signal (those are `attention`).
+8. *Known-bad feed → block.* A policy with `denylist.feed: true` blocks any
+   file whose SHA-256 is on the feed. The feed is harvested from the Hub's
+   scan verdicts and reviewed as a pull request before it ships, but the copy
+   `purser update-intel` fetches is validated for *format*, **not signed**.
+   A fetched copy is added to the feed that ships with the package, never
+   substituted for it, so it cannot take an entry off the list or approve
+   anything. Whoever controls the copy you fetch can deny service: block
+   good models at scan time, and have `purser recheck --revoke` withdraw
+   existing approvals. `--max-revocations` (chart default 10) bounds the
+   latter. Pin `PURSER_KNOWN_BAD_URL` to a
+   mirror you control, or distribute the file yourself, where that matters.
+   The harvester hashes flagged files in memory; it never writes them to disk
+   or parses them.
 
 **Primary guarantee — models are never executed or extracted:**
 - Pickle streams are parsed statically with `pickletools.genops`

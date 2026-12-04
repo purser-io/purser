@@ -7,7 +7,111 @@ GitHub notes are generated automatically; this file is the curated summary.
 
 ## [Unreleased]
 
-_Nothing yet._
+## [0.4.0] - 2026-12-04
+
+### Fixed
+- **Payload before a broken pickle stream is now reported.** A pickle whose
+  stream was deliberately malformed *after* a dangerous call was reported only
+  as `PICKLE_UNPARSEABLE` (MEDIUM); the imports parsed before the break were
+  discarded. The unpickler executes opcodes as it reads them, so that payload
+  runs on load (the "nullifAI" evasion). The scanner now also classifies
+  everything parsed up to the break, so such a file gets
+  `PICKLE_DANGEROUS_IMPORT` alongside `PICKLE_UNPARSEABLE`.
+
+### Changed
+- **Hub scans go through one path** (`core/hubscan.py`) for both the CLI
+  (`hf://`) and `POST /v1/scan/huggingface`. Visible differences:
+  - one metadata request to the Hub precedes any download, and the download
+    is of the **commit that request resolved**, not of the moving ref;
+  - a scan whose metadata already fails the policy returns `FAIL`/`BLOCKED`
+    **without downloading** (see *Added*). To get Purser's own content
+    findings for such a model, pass `--no-preflight` or set
+    `PURSER_HF_PREFLIGHT=0`;
+  - file paths in a Hub scan report are **repo-relative** (`model.bin`), no
+    longer paths into a temporary directory;
+  - the temporary download is always deleted, including the blob store the
+    snapshot symlinks into (the CLI previously left it behind, and the API
+    removed only the symlinks);
+  - the CLI's progress line and, for non-table formats, the approvals note go
+    to stderr, so `--format json` output is parseable as-is;
+  - when the Hub redirects a renamed repo, policy and publisher rules see the
+    canonical id as well as the one requested.
+- **Approval notes record their source.** Auto-approval entries from a Hub
+  scan now read `hf://org/name@<commit>` (previously a temporary path), and
+  notes may be up to 240 characters. The file format the admission webhook
+  reads is unchanged.
+
+### Added
+- **Pinned, recorded Hub revisions.** Every Hub scan reports the commit it
+  covered (`metadata.hf.resolved_revision`, shown as `Revision:` in the
+  table) and whether the request was pinned. Opt-in
+  `PURSER_HF_REQUIRE_PINNED=1` reports a scan of a moving ref as
+  `HF_REVISION_UNPINNED` (LOW) for policies that want to deny it.
+- **Namespace-reuse detection** (signal source `hf-identity`). The first scan
+  of a repo id records the Hub's repository object id; a later scan that
+  finds a different repository at that id fails with `HF_NAMESPACE_REUSED`
+  (HIGH) until accepted via `purser hub-identities --forget ID`. A redirected
+  (renamed/transferred) id is reported as `HF_REPO_REDIRECTED` (LOW). Trust
+  on first use; ledger at `~/.purser/hub_identities.json`
+  (`PURSER_HUB_LEDGER`, `off` to disable). Makes no request of its own.
+- **Pre-download decisions.** Model-name rules, publisher/origin/signing
+  rules, denylisted LFS content hashes and upstream `unsafe` verdicts are
+  evaluated from Hub metadata; a resulting `FAIL`/`BLOCKED` ends the scan
+  with no model file fetched (`metadata.preflight.decided`, files listed with
+  format `not-downloaded`). Metadata never passes a model, and rules a
+  signature or provenance file could change are left to the full scan when
+  the repo lists one.
+- **Hub repo ids and revisions are validated** before any request is made;
+  a path-like value is rejected (`POST /v1/scan/huggingface` answers 422).
+  That endpoint's 502 no longer includes the underlying exception text,
+  which is logged server-side instead.
+- **`purser recheck`.** Re-evaluates every approved digest against the
+  policy's hash denylist and, for approvals from a Hub scan, against the
+  Hub's current metadata for the recorded commit — no download (`--full`
+  re-scans too). Reports `ok` / `revoke` / `attention` / `unverified`; exits
+  1 when anything would be revoked; `--revoke` removes those digests from
+  the approvals store (file or ConfigMap backend), and
+  `--max-revocations N` removes none when more than `N` would go. A Hub
+  outage, a signal that could not be gathered, or an approval with no
+  recorded commit is `attention`, never `revoke`. An `--origin` /
+  `--publisher` given to the approving scan is recorded in the approval
+  note and replayed.
+- **Known-bad model feed.** `denylist.feed: true` blocks content whose
+  SHA-256 is on a feed of files the Hugging Face Hub's scanners marked
+  `unsafe` and a second scanner corroborated — so a copy downloaded before a
+  malicious repository was removed is still recognised, and `purser recheck`
+  revokes an approval whose digest is added later. Vendored at
+  `src/purser/data/known_bad_models.txt`, refreshed by `purser update-intel`
+  (`PURSER_KNOWN_BAD`, `PURSER_KNOWN_BAD_URL`), grown by
+  `scripts/harvest_known_bad.py` on a weekly reviewed PR
+  (`known-bad-refresh.yml`, `make known-bad`). Off unless a policy opts in;
+  `policies/strict.yaml` now does. Ships with three inert test-fixture
+  hashes only: the first sweep found no other corroborated file. A sample of recent Hub activity, not a
+  complete list.
+- **Licence and lineage policy** (`licenses:` and `lineage:` blocks). Allow or
+  block models by the licence their card declares and by the `base_model` a
+  fine-tune, quantisation, adapter or merge names
+  (`POLICY_LICENSE_BLOCKED`, `POLICY_LICENSE_UNKNOWN`,
+  `POLICY_BASE_MODEL_BLOCKED`, `POLICY_BASE_MODEL_UNDECLARED`). Read from the
+  Hub's card on `hf://` scans and decided before download; from `README.md`
+  front matter for a scanned directory; or from the new `--license` flag.
+  These are the publisher's claims and are not verified. The report carries
+  them under `metadata.card`, the CycloneDX output as
+  `purser:declared-license` / `purser:declared-base-model`. Example:
+  `policies/permissive-licenses.yaml`.
+- **Recheck and the identity record now work in a cluster.** Helm
+  `admission.recheck.enabled` adds a CronJob that runs `purser recheck`
+  against the approvals ConfigMap (revoking by default; a failed Job means
+  something was revoked or the run errored) plus a `PurserRecheckFailed`
+  alert. `PURSER_HUB_LEDGER_CONFIGMAP` (Helm `hf.identityLedger.enabled`)
+  keeps the namespace-reuse record in a ConfigMap shared by every replica
+  instead of a per-pod file. `purser recheck` also writes an
+  `approval_recheck` audit record when `PURSER_AUDIT` is set.
+- **Roadmap: "Beyond the Hub"** — the eight-item plan for adding value on top
+  of what Hugging Face provides, with items 1–3 shipped here.
+- **Docs: "Hugging Face already scans models. Why would we need Purser?"**
+  (`docs/huggingface-already-scans.md`) — a sourced, gap-by-gap answer with a
+  two-minute demo and an explicit list of what Purser does not do.
 
 ## [0.3.0] - 2026-08-02
 ### Changed
@@ -206,6 +310,7 @@ _Nothing yet._
   CLI; Prometheus metrics and an audit log; optional deep-analysis companion;
   digest-pinned Wolfi container images, kustomize manifests, and a Helm chart.
 
+[0.4.0]: https://github.com/purser-io/purser/releases/tag/v0.4.0
 [0.3.0]: https://github.com/purser-io/purser/releases/tag/v0.3.0
 [0.2.1]: https://github.com/purser-io/purser/releases/tag/v0.2.1
 [0.2.0]: https://github.com/purser-io/purser/releases/tag/v0.2.0

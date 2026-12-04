@@ -20,15 +20,23 @@ give it:
 
 - **Upload a model file** (pickle, PyTorch, Keras, ONNX, safetensors, GGUF, …)
   — nothing is ever deserialized or executed; analysis is byte/opcode-level.
-- **Scan a Hub repo** by id (e.g. `prajjwal1/bert-tiny`) — downloads the repo,
-  scans every file, and also ingests the Hub's own upstream scan verdicts as a
-  corroborating signal.
+- **Scan a Hub repo** by id. Purser first asks the Hub for the repo's
+  metadata: which commit it is about to look at, the Hub's own scan verdicts,
+  the declared licence and base model. If that already fails the policy
+  (try `mcpotato/42-eicar-street`), it stops there and **downloads nothing**.
+  Otherwise it downloads that exact commit and scans every file
+  (try `prajjwal1/bert-tiny`).
 
-The verdict (`PASS` / `WARN` / `FAIL` / `BLOCKED`) comes from the bundled
-[default policy](https://github.com/purser-io/purser/blob/main/policies/default.yaml);
-in real deployments the policy is yours (origin/publisher/format allowlists,
-`require_signed`, rule overrides) and the same verdict gates CI and Kubernetes
-admission.
+The verdict (`PASS` / `WARN` / `FAIL` / `BLOCKED`) comes from the policy you
+pick in the dropdown: a few small examples, including a licence allowlist and
+a block on abliterated models and their derivatives. In real deployments the
+policy is a YAML file you own (origin/publisher/format allowlists,
+`require_signed`, licences, a known-bad hash feed, rule overrides) and the
+same verdict gates CI and Kubernetes admission.
+
+The Hub already scans uploads; what it does not do is decide, enforce or
+remember. The gap-by-gap comparison is in
+[Hugging Face already scans models. Why would we need Purser?](https://github.com/purser-io/purser/blob/main/docs/huggingface-already-scans.md)
 
 > A clean scan means "clear of known malicious content," not "certified safe" —
 > see the [security model](https://github.com/purser-io/purser#security-model).

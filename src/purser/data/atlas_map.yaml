@@ -46,6 +46,9 @@ techniques:
     name: "ML Supply Chain Compromise: Model"
     prefixes:
       - HF_UPSTREAM_
+      - HF_NAMESPACE_
+      - HF_REPO_
+      - HF_REVISION_
       - POLICY_DENYLIST_
       - SIGNATURE_
       - SIGSTORE_
