@@ -20,6 +20,11 @@ copy to keep in sync) and serves `app.py`. Free CPU hardware is enough.
 
 Maintenance notes:
 
+- **Hosting needs a paid plan or an org.** As of 2026-12-04 there is no
+  `purser-io` organisation on Hugging Face, and creating a Gradio Space under
+  a personal free account is refused ("hosting Gradio and Docker Spaces on
+  free cpu-basic requires a PRO subscription"). Create the org or upgrade the
+  account first, then use that namespace in the commands above.
 - **Publish after the release, not before.** `app.py` imports the Hub scan
   path added in purser 0.4.0, and `requirements.txt` requires `purser>=0.4.0`
   from PyPI. Pushed before 0.4.0 is on PyPI, the Space fails to build.

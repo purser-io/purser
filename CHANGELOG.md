@@ -7,6 +7,15 @@ GitHub notes are generated automatically; this file is the curated summary.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
+### Fixed
+- **Container images and Helm chart for the 0.4 line.** 0.4.0 reached PyPI
+  only: its image builds stopped at the release vulnerability gate (four
+  fixed HIGH OpenSSL CVEs in the pinned Wolfi base), so no `0.4.0` images,
+  chart or GitHub Release exist. 0.4.1 is the same code on a refreshed base
+  image. Use `0.4.1` for images and the chart.
+
 ## [0.4.0] - 2026-12-04
 
 ### Fixed
@@ -310,7 +319,8 @@ GitHub notes are generated automatically; this file is the curated summary.
   CLI; Prometheus metrics and an audit log; optional deep-analysis companion;
   digest-pinned Wolfi container images, kustomize manifests, and a Helm chart.
 
-[0.4.0]: https://github.com/purser-io/purser/releases/tag/v0.4.0
+[0.4.1]: https://github.com/purser-io/purser/releases/tag/v0.4.1
+[0.4.0]: https://pypi.org/project/purser/0.4.0/
 [0.3.0]: https://github.com/purser-io/purser/releases/tag/v0.3.0
 [0.2.1]: https://github.com/purser-io/purser/releases/tag/v0.2.1
 [0.2.0]: https://github.com/purser-io/purser/releases/tag/v0.2.0
