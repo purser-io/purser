@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from purser.core import atlas, audit, compliance, metrics
+from purser.core import atlas, audit, card, compliance, metrics
 from purser.core.deep import DEEP_FORMATS, deep_enabled, run_deep
 from purser.core.dispatch import scan_file
 from purser.core.findings import FileResult, Finding, ScanReport, Severity, Verdict
@@ -122,6 +122,7 @@ def scan_target(
     publisher: str | None = None,
     repo_id: str | None = None,
     signal_context: "SignalContext | None" = None,
+    license: str | None = None,
 ) -> ScanReport:
     """Scan a file or directory and evaluate the policy over the results.
 
@@ -194,6 +195,18 @@ def scan_target(
         report.publisher = prov.publisher
         report.provenance_verified = False
         report.metadata["provenance_source"] = prov.source
+
+    # Declared licence / base model (model-card front matter): from the Hub's
+    # parsed card when the scan came from there, else the README in the
+    # scanned directory, else an explicit --license.
+    hub_info = (signal_context.extra.get("hub_info")
+                if signal_context is not None else None)
+    report.metadata["card"] = card.resolve(
+        target=target,
+        hub_card=getattr(hub_info, "card", None),
+        hub_tags=getattr(hub_info, "tags", None),
+        explicit_license=license,
+    ).to_dict()
 
     for path in iter_scannable(target):
         try:

@@ -202,7 +202,7 @@ intelligence about the model — go through the same `rules:` overrides:
 
 On `hf://` scans, anything in this table that already fails or blocks is
 decided **before the model is downloaded**, as are model-name, publisher,
-origin, signing and hash-denylist rules. See
+origin, signing, licence, lineage and hash-denylist rules. See
 [Hub scans](../README.md#hub-scans-pinned-decided-early-re-checked).
 
 To **require pinned Hub revisions**, set `PURSER_HF_REQUIRE_PINNED=1` and add:
@@ -243,6 +243,60 @@ known-bad list (like antivirus signatures) without touching the policy: drop
 in the new file and the next scan uses it. Good sources to populate it from:
 Hugging Face `unsafe` verdicts you've confirmed, incident response, or your
 security team's curation.
+
+### 10. Licence — `licenses`
+
+Allow or block models by the licence their model card **declares**.
+
+```yaml
+licenses:
+  mode: allowlist             # off | allowlist | blocklist
+  list: [apache-2.0, mit, "bsd-*"]   # Hugging Face licence ids; * wildcards OK
+  unknown: deny               # allow | warn | deny — the card states no licence
+```
+
+- `allowlist` — every licence the card lists must be on your list. A model
+  listing two licences is blocked if either is missing from it.
+- `blocklist` — any listed licence that matches is **BLOCKED**
+  (for example `["*-nc-*", "agpl-*"]` for non-commercial and AGPL terms).
+- Where does the licence come from? The model card's `license:` field: from
+  Hugging Face for `hf://` scans (**decided before the model is downloaded**),
+  from `README.md` when you scan a folder, or from `--license apache-2.0` for a
+  file you know the terms of.
+
+> **Important:** this is what the publisher *wrote*, not a legal finding.
+> Purser cannot tell whether the stated licence is correct, or whether the
+> weights inherit stricter terms from the model they were derived from. Use it
+> to keep out models whose stated terms you cannot accept, and keep your legal
+> review for the ones that get through.
+
+### 11. Where it was derived from — `lineage`
+
+Fine-tunes, quantisations, adapters and merges usually name the model they
+started from (`base_model:` in the card). This rule checks that name.
+
+```yaml
+lineage:
+  mode: allowlist             # off | allowlist | blocklist
+  base_models:                # repo-id patterns
+    - "meta-llama/*"
+    - "mistralai/*"
+  undeclared: allow           # allow | warn | deny — the card names no base
+```
+
+- `allowlist` — a model that names a base must name one from your list. This
+  is how you say "third-party quantisations are fine, but only of models from
+  publishers we have vetted".
+- `blocklist` — block anything derived from a matching base, e.g.
+  `["*abliterated*", "*uncensored*"]`.
+- `undeclared: allow` (the default) leaves original models alone. Set `deny`
+  only if everything you use is meant to be a derivative.
+
+Only the base the card names is checked, one level: Purser does not follow the
+chain further back, and it cannot confirm the weights really came from there.
+
+A ready-made example with both rules is
+[`policies/permissive-licenses.yaml`](../policies/permissive-licenses.yaml).
 
 ---
 
@@ -355,6 +409,16 @@ denylist:                    # known-bad list — any match is BLOCKED
   publishers: []             # publisher globs
   models: []                 # model/repo name globs
   files: []                  # external hash-list files, re-read every scan
+
+licenses:                    # the licence the model card declares
+  mode: off                  # off | allowlist | blocklist
+  list: []                   # licence ids, globs ok (e.g. "bsd-*")
+  unknown: warn              # allow | warn | deny — no licence declared
+
+lineage:                     # the base model the card declares
+  mode: off                  # off | allowlist | blocklist
+  base_models: []            # repo-id globs (e.g. "meta-llama/*")
+  undeclared: allow          # allow | warn | deny — no base declared
 
 max_file_size_mb: 0          # 0 = unlimited
 

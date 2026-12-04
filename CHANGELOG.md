@@ -65,6 +65,17 @@ GitHub notes are generated automatically; this file is the curated summary.
   re-scans too). Reports `ok` / `revoke` / `attention` / `unverified`; exits
   1 when anything would be revoked; `--revoke` removes those digests from
   the approvals store (file or ConfigMap backend).
+- **Licence and lineage policy** (`licenses:` and `lineage:` blocks). Allow or
+  block models by the licence their card declares and by the `base_model` a
+  fine-tune, quantisation, adapter or merge names
+  (`POLICY_LICENSE_BLOCKED`, `POLICY_LICENSE_UNKNOWN`,
+  `POLICY_BASE_MODEL_BLOCKED`, `POLICY_BASE_MODEL_UNDECLARED`). Read from the
+  Hub's card on `hf://` scans and decided before download; from `README.md`
+  front matter for a scanned directory; or from the new `--license` flag.
+  These are the publisher's claims and are not verified. The report carries
+  them under `metadata.card`, the CycloneDX output as
+  `purser:declared-license` / `purser:declared-base-model`. Example:
+  `policies/permissive-licenses.yaml`.
 - **Recheck and the identity record now work in a cluster.** Helm
   `admission.recheck.enabled` adds a CronJob that runs `purser recheck`
   against the approvals ConfigMap (revoking by default; a failed Job means

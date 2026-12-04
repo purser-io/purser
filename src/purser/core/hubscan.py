@@ -8,7 +8,8 @@
      listing, the upstream verdicts, the download and the report all describe
      the same bytes — and the report records which commit that was.
   2. **Decide before downloading.** Much of a policy is decidable from
-     metadata alone: the model's name, its publisher, a denylisted content
+     metadata alone: the model's name, its publisher, its declared licence
+     and base model, a denylisted content
      hash (the Hub publishes each LFS file's SHA-256), the Hub's own `unsafe`
      verdicts, a repository that is no longer the one first seen. If those
      already yield `BLOCKED` or `FAIL`, no model byte is fetched.
@@ -39,7 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from purser.core import atlas, audit, compliance, metrics
+from purser.core import atlas, audit, card, compliance, metrics
 from purser.core.env import env_get
 from purser.core.findings import NOT_DOWNLOADED, FileResult, ScanReport, Verdict
 from purser.core.hf import download_repo
@@ -115,6 +116,9 @@ def preflight_report(info: HubRepoInfo, policy: Policy, *,
     report.metadata["provenance_source"] = prov.source
     report.metadata["signature_status"] = "undetermined" if sidecar else "unsigned"
     report.metadata["sigstore_status"] = "undetermined" if sidecar else "unsigned"
+
+    report.metadata["card"] = card.resolve(
+        hub_card=info.card, hub_tags=info.tags).to_dict()
 
     report.files = [
         FileResult(path=f.path, format=NOT_DOWNLOADED, size=f.size,

@@ -13,6 +13,7 @@ byte is fetched (response shape verified against the live API, 2026-12-03):
     id                  the canonical repo id (differs from the requested id
                         when the Hub redirected a renamed/transferred repo)
     siblings[]          every file: path, size, and for LFS files the SHA-256
+    cardData, tags      the declared licence and base model (core.card)
     securityRepoStatus  the Hub's own scan verdicts
 
 Stdlib only (no `huggingface_hub` dependency), so the metadata path works in
@@ -92,6 +93,8 @@ class HubRepoInfo:
     private: bool = False
     files: list[HubFile] = field(default_factory=list)
     security: dict[str, Any] | None = None
+    card: dict[str, Any] = field(default_factory=dict)   # parsed model-card front matter
+    tags: list[str] = field(default_factory=list)
     endpoint: str = DEFAULT_ENDPOINT
 
     @property
@@ -153,6 +156,8 @@ def _parse(body: dict[str, Any], repo_id: str, revision: str | None) -> HubRepoI
         private=bool(body.get("private")),
         files=files,
         security=security if isinstance(security, dict) else None,
+        card=body["cardData"] if isinstance(body.get("cardData"), dict) else {},
+        tags=[str(t) for t in body.get("tags") or [] if isinstance(t, str)],
         endpoint=endpoint(),
     )
 

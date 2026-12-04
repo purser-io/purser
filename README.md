@@ -23,7 +23,8 @@ gathers signals about a model artifact, evaluates them against a
 **user-defined policy**, and renders one verdict — `PASS` / `WARN` / `FAIL` /
 `BLOCKED` — that it **enforces in CI and at Kubernetes admission**. Policy can
 restrict models by **country of origin**, **publisher**, **name**, **model
-format/type**, or **signer identity**, and require verified provenance
+format/type**, **declared licence**, **declared base model**, or **signer
+identity**, and require verified provenance
 (`require_signed`). Ships as a CLI, a REST API, container images, a Helm
 chart, and a `ValidatingAdmissionWebhook`.
 
@@ -304,6 +305,14 @@ denylist:                   # known-bad IOCs — any match is BLOCKED
   models: ["*/nullif-ai*"]  # repo/name globs
   files: [/feeds/bad.txt]   # external hash feeds (one digest per line),
                             #   re-read every scan — refresh like AV signatures
+licenses:                   # the licence the model card DECLARES
+  mode: allowlist           # off | allowlist | blocklist
+  list: [apache-2.0, mit, "bsd-*"]
+  unknown: deny             # allow | warn | deny
+lineage:                    # the base model the card DECLARES
+  mode: allowlist           # off | allowlist | blocklist
+  base_models: ["meta-llama/*", "mistralai/*"]
+  undeclared: allow         # allow | warn | deny
 max_file_size_mb: 51200
 rules:                      # per-rule overrides
   - id: PICKLE_UNKNOWN_IMPORT
@@ -321,6 +330,14 @@ denied per policy.
 model's repo id (full and last component) and the scan target's basename. For a
 local file/dir, tag it with `--repo-id org/name` so name policies apply:
 `purser scan ./model --repo-id evilcorp/badmodel`.
+
+**Licence and lineage** (the `licenses` and `lineage` blocks) gate on what the
+model card declares: its `license:` and the `base_model:` a fine-tune or
+quantisation says it came from. They are read from the Hub for `hf://` scans
+(and decided before download), from `README.md` in a scanned directory, or
+from `--license`. Both are the publisher's claims, not verified facts: they
+keep out models whose *stated* terms or origin you cannot accept. Example:
+[`policies/permissive-licenses.yaml`](policies/permissive-licenses.yaml).
 
 **Known-bad denylist** (the `denylist` block) is the AV-signature analogue for
 model artifacts: exact content hashes, publisher globs, and repo globs that
@@ -764,7 +781,8 @@ trust on first use: it starts protecting you at your first scan, and the
 record must live on persistent storage (`PURSER_HUB_LEDGER`).
 
 **2. The decision is made before the download where it can be.** Model name
-rules, publisher and origin rules, `require_signed`, denylisted content hashes
+rules, publisher and origin rules, `require_signed`, declared licence and base
+model, denylisted content hashes
 (the Hub publishes each LFS file's SHA-256) and upstream `unsafe` verdicts are
 all knowable from metadata. When they already produce `FAIL` or `BLOCKED`,
 Purser stops there and fetches no model file:

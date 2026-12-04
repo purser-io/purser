@@ -82,6 +82,15 @@ def _render_table(report: ScanReport) -> None:
                   f"    [bold]Publisher:[/] {report.publisher or '-'}"
                   f"    [bold]Origin:[/] {report.origin or 'unknown'}"
                   f" ({prov})")
+    declared = report.metadata.get("card") or {}
+    if declared.get("licenses") or declared.get("base_models"):
+        bases = ", ".join(declared.get("base_models") or []) or "-"
+        relation = declared.get("base_model_relation")
+        console.print(
+            f"[bold]Declared licence:[/] "
+            f"{', '.join(declared.get('licenses') or []) or '-'}"
+            f"    [bold]Base model:[/] {bases}"
+            + (f" ({relation})" if relation and bases != "-" else ""))
     scanned = 0 if pre.get("decided") else len(report.files)
     console.print(f"[bold]Files scanned:[/] {scanned}"
                   f"    [bold]Duration:[/] {report.duration_seconds:.2f}s")
@@ -178,6 +187,7 @@ def scan(
                             help="Output: table | json | sarif | cyclonedx"),
     output: str = typer.Option(None, "--output", "-o", help="Write report to file"),
     revision: str = typer.Option(None, "--revision", help="HF revision when scanning hf:// targets (a commit SHA pins the scan)"),
+    license_opt: str = typer.Option(None, "--license", help="Licence id for a local model whose card does not state one (e.g. apache-2.0); used by `licenses:` policy rules"),
     no_preflight: bool = typer.Option(False, "--no-preflight", help="hf:// only: always download and scan, even when Hub metadata alone already fails the policy"),
 ):
     """Scan a model artifact, directory, or HuggingFace repo."""
@@ -200,7 +210,8 @@ def scan(
             raise typer.Exit(3)
     else:
         report = scan_target(Path(target), policy=pol, origin=origin,
-                             publisher=publisher, repo_id=repo_id_opt)
+                             publisher=publisher, repo_id=repo_id_opt,
+                             license=license_opt)
     approvals.maybe_record(report)
     if summary := report.metadata.get("approvals"):
         # Keep machine-readable stdout clean: the note goes to stderr unless
