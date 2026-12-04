@@ -97,6 +97,16 @@ used as a gate — in CI, over the API, and at Kubernetes admission.
    a takeover that predates the first scan, and anyone who can write that file
    can silence it. `purser recheck` reports by default, removes
    approvals only with `--revoke`, and never adds one.
+8. *Known-bad feed → block.* A policy with `denylist.feed: true` blocks any
+   file whose SHA-256 is on the feed. The feed is harvested from the Hub's
+   scan verdicts and reviewed as a pull request before it ships, but the copy
+   `purser update-intel` fetches is validated for *format*, **not signed**.
+   Because the feed can only cause a block, whoever controls the copy you
+   fetch can deny service (block good models) and can make the feed *omit*
+   entries, but cannot approve anything. Pin `PURSER_KNOWN_BAD_URL` to a
+   mirror you control, or distribute the file yourself, where that matters.
+   The harvester hashes flagged files in memory; it never writes them to disk
+   or parses them.
 
 **Primary guarantee — models are never executed or extracted:**
 - Pickle streams are parsed statically with `pickletools.genops`

@@ -329,15 +329,17 @@ def verify(
 @app.command("update-intel")
 def update_intel(
     url: str = typer.Option(None, "--url", help="Dataset URL (default: the project repo; PURSER_INTEL_URL overrides)"),
-    check: bool = typer.Option(False, "--check", help="Show the active dataset's source/age without fetching"),
+    check: bool = typer.Option(False, "--check", help="Show the active datasets' source/age without fetching"),
+    known_bad_url: str = typer.Option(None, "--known-bad-url", help="Known-bad feed URL (default: the project repo; PURSER_KNOWN_BAD_URL overrides)"),
 ):
-    """Refresh the loader-CVE intel dataset without upgrading Purser.
+    """Refresh Purser's intel datasets without upgrading Purser.
 
-    Fetches the latest model-scoped dataset over HTTPS, validates it, and
-    installs it to ~/.purser/ where scans prefer it over the vendored copy.
-    Scans themselves never fetch — this command is the only network path.
-    Air-gapped: set PURSER_INTEL_URL to an internal mirror, or drop a file
-    via PURSER_LOADER_CVES."""
+    Fetches the loader-CVE dataset and the known-bad model feed over HTTPS,
+    validates each, and installs them to ~/.purser/ where scans prefer them
+    over the vendored copies. Scans themselves never fetch — this command is
+    the only network path. Air-gapped: point PURSER_INTEL_URL /
+    PURSER_KNOWN_BAD_URL at an internal mirror, or drop files via
+    PURSER_LOADER_CVES / PURSER_KNOWN_BAD."""
     from purser.core import intel
 
     if check:
@@ -348,6 +350,15 @@ def update_intel(
                       f"· refreshed {stamp or 'unknown'}")
         if hint := intel.staleness_hint():
             console.print(f"[yellow]{hint}[/]")
+        try:
+            kb_source, kb_text = intel.active_known_bad()
+            console.print(
+                f"Known-bad feed: [bold]{kb_source}[/] · "
+                f"{len(intel.parse_known_bad(kb_text))} hashes · refreshed "
+                f"{intel.refreshed_on(kb_text) or 'unknown'} "
+                "(used by policies with `denylist.feed: true`)")
+        except Exception as exc:
+            console.print(f"[yellow]Known-bad feed unreadable: {exc}[/]")
         return
     try:
         summary = intel.update(url=url)
@@ -361,6 +372,16 @@ def update_intel(
     console.print(f"[green]Updated[/] {summary['path']} — "
                   f"{summary['entries']} entries, refreshed {summary['refreshed']} "
                   f"(from {summary['url']})")
+    # The feed is a second, independent dataset: a problem with it is
+    # reported but does not undo the loader-CVE update above.
+    try:
+        kb = intel.update_known_bad(url=known_bad_url)
+    except Exception as exc:
+        console.print(f"[yellow]Known-bad feed not updated:[/] {exc} — "
+                      "the previous feed remains in place.")
+        raise typer.Exit(3 if known_bad_url else 0)
+    console.print(f"[green]Updated[/] {kb['path']} — {kb['entries']} hashes, "
+                  f"refreshed {kb['refreshed']} (from {kb['url']})")
 
 
 def _short_source(source: str | None) -> str:

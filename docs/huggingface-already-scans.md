@@ -6,7 +6,7 @@ that decision, wherever the model came from. Purser reads the Hub's verdicts
 and builds on them; it does not replace them.
 
 Everything below about Hugging Face is taken from its own documentation or
-from published research, read on **26 November 2026** (rows 9 and 10, and the
+from published research, read on **26 November 2026** (rows 9 to 11, and the
 API fields Purser relies on, on 3 December 2026). Sources are numbered and
 listed at the end. Hugging Face changes quickly, so check the links before you
 rely on a claim.
@@ -42,6 +42,7 @@ warning badge is enough for you, you may not need more.
 | 8 | **What you scanned may not be what you deploy** | `main` is a moving reference; Hugging Face itself recommends pinning a `revision` [15]. Unit 42 showed that a deleted or transferred author name can be re-registered and serve a different model under the same path [17]. | Every `hf://` scan resolves the revision to its commit, downloads exactly that commit and records it in the report. `PURSER_HF_REQUIRE_PINNED=1` turns a scan of a moving ref into a finding a policy can deny. The first scan of a repo id records which repository it is; if a later scan finds a *different* repository at the same id, it fails with `HF_NAMESPACE_REUSED`. A redirected (renamed or transferred) id is reported as `HF_REPO_REDIRECTED`. Approval stays bound to the file's SHA-256, so the admission webhook rejects a swapped artifact even if its name is unchanged. |
 | 9 | **You have to download it to find out** | The Hub's verdict lives in its web UI and API; `from_pretrained` and `hf download` do not consult it, so a flagged file is fetched like any other (row 1). | Purser asks the Hub for metadata first. If the model's name, publisher, a denylisted file hash or an upstream `unsafe` verdict already fails your policy, the scan ends there with `FAIL` or `BLOCKED` and **no model file is fetched**. A clean listing is never treated as a pass: anything not decided from metadata is downloaded and scanned. |
 | 10 | **Nobody tells you afterwards** | The Hub rescans, and flags change. Its webhooks cover repository, content, config and discussion events [18]; none carries a scan verdict. TruffleHog writes to the pusher [3]. We found nothing that notifies someone who downloaded a model *before* it was flagged. | `purser recheck` goes through the digests you approved and re-evaluates today's policy against the Hub's current verdicts for the exact commit each one came from, plus your known-bad hash list. It reports what would no longer be approved, and `--revoke` removes those digests from the list the admission webhook enforces. No model is downloaded. |
+| 11 | **A removed repository takes the evidence with it** | Hugging Face removed the "nullifAI" models within a day [14]. Once a repository is gone there is nothing left to consult, and a copy fetched before the removal carries no mark. | Purser ships a known-bad feed: the SHA-256 of files the Hub's scanners marked `unsafe` and a second scanner corroborated, with the repository and commit each was seen in. A policy with `denylist.feed: true` blocks those bytes wherever they turn up, and `purser recheck` revokes an approval when its digest is added later. The feed is a sample from weekly sweeps, not a complete list. |
 
 ## See it in two minutes
 
@@ -149,15 +150,18 @@ Purser's core never does; see *Out of scope* in the [roadmap](../ROADMAP.md).
 - **`recheck` knows the source only for Hub scans.** Approvals from local or
   uploaded files have no upstream to ask, so they are checked against your
   known-bad hash list only. It runs when you run it: schedule it (cron, CI).
-- **No live threat feed, behavioural backdoor detection or dashboard.** Those
+- **The known-bad feed is small and partial.** It records what weekly sweeps
+  of recently changed repositories happened to find, and it relays scanner
+  verdicts, false positives included. It is not a live threat feed.
+- **No behavioural backdoor detection or dashboard.** Those
   are commercial-platform territory; see
   [How Purser compares](../README.md#how-purser-compares).
 
 ## What comes next
 
 Rows 8 to 10 are the first three items of a longer plan for building on what
-the Hub provides. Policy on declared licence and lineage has shipped too
-(row 3). Still to come: an open known-bad hash feed, sources beyond the Hub, signed verdict attestations and a gating pull-through
+the Hub provides. Policy on declared licence and lineage (row 3) and the
+known-bad feed (row 11) have shipped too. Still to come: sources beyond the Hub, signed verdict attestations and a gating pull-through
 proxy. See *Beyond the Hub* in the [roadmap](../ROADMAP.md).
 
 ## Sources

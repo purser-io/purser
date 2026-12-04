@@ -173,3 +173,96 @@ def staleness_hint() -> str | None:
                 "run `purser update-intel` to refresh")
     except Exception:
         return None
+
+
+# --- known-bad model feed -------------------------------------------------------
+#
+# A second refreshable dataset, same rules as above (fetched only by
+# `purser update-intel`, never at scan time; data, not code; https only;
+# size-capped; validated before it replaces the previous copy):
+#
+#     resolution order:  PURSER_KNOWN_BAD (explicit path)
+#                        → ~/.purser/known_bad_models.txt
+#                        → the vendored feed (ships with the package)
+#
+# One SHA-256 per line with a provenance comment — the same format as
+# `denylist.files` and the admission approved list — so the file can also be
+# mounted and referenced directly. A policy opts in with `denylist.feed: true`.
+#
+# The feed can only ever cause a BLOCK. Whoever controls the copy you fetch
+# can therefore deny service (block good models), never approve a bad one.
+
+DEFAULT_KNOWN_BAD_URL = ("https://raw.githubusercontent.com/purser-io/purser/"
+                         "main/src/purser/data/known_bad_models.txt")
+KNOWN_BAD_HEADER = "# purser known-bad model feed"
+_FEED_LINE = re.compile(r"^(?:sha256:)?([a-fA-F0-9]{64})\b\s*(?:#\s*(.*))?$")
+
+
+def known_bad_url() -> str:
+    return env_get("KNOWN_BAD_URL", DEFAULT_KNOWN_BAD_URL) or DEFAULT_KNOWN_BAD_URL
+
+
+def user_known_bad_path() -> Path:
+    return user_intel_path().with_name("known_bad_models.txt")
+
+
+def parse_known_bad(text: str) -> dict[str, str]:
+    """digest -> provenance note. Raises ValueError on anything that is not
+    a feed: a wrong or missing header, or a line that is neither a comment
+    nor a digest (an HTML error page must not become an empty denylist)."""
+    lines = text.splitlines()
+    if not lines or not lines[0].strip().lower().startswith(KNOWN_BAD_HEADER):
+        raise ValueError("not a purser known-bad feed (missing header line)")
+    out: dict[str, str] = {}
+    for n, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = _FEED_LINE.match(stripped)
+        if not m:
+            raise ValueError(f"line {n} is neither a comment nor a SHA-256")
+        out[m.group(1).lower()] = (m.group(2) or "").strip()
+    return out
+
+
+def active_known_bad() -> tuple[str, str]:
+    """(description, text) of the feed a `denylist.feed: true` policy uses."""
+    override = env_get("KNOWN_BAD", "")
+    if override:
+        return f"env:{override}", Path(override).read_text()
+    user = user_known_bad_path()
+    if user.exists():
+        return f"user:{user}", user.read_text()
+    from importlib import resources
+    return "vendored", (
+        resources.files("purser.data") / "known_bad_models.txt").read_text()
+
+
+def known_bad_entries() -> dict[str, str]:
+    """The active feed as digest -> note. Never raises: an unreadable or
+    invalid feed contributes nothing (the policy's own entries still apply)."""
+    try:
+        return parse_known_bad(active_known_bad()[1])
+    except Exception:
+        return {}
+
+
+def update_known_bad(url: str | None = None, dest: Path | None = None) -> dict:
+    """Fetch, validate, atomically install the known-bad feed."""
+    url = check_url(url or known_bad_url())
+    dest = dest or user_known_bad_path()
+    req = urllib.request.Request(url, headers={"Accept": "text/plain"})
+    # nosec B310 — scheme constrained by check_url above
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        raw = resp.read(MAX_INTEL_BYTES + 1)
+    if len(raw) > MAX_INTEL_BYTES:
+        raise ValueError(f"known-bad feed exceeds {MAX_INTEL_BYTES} bytes")
+    text = raw.decode()
+    entries = parse_known_bad(text)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_text(text)
+    tmp.replace(dest)
+    stamp = refreshed_on(text)
+    return {"path": str(dest), "entries": len(entries),
+            "refreshed": stamp.isoformat() if stamp else "unknown", "url": url}

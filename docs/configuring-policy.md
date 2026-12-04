@@ -236,6 +236,7 @@ denylist:
   models: ["*/nullif-ai*"]    # model/repo name patterns
   files:                      # extra hash lists in separate files —
     - /feeds/known-bad.txt    #   one digest per line, `#` comments OK
+  feed: true                  # also use Purser's known-bad model feed
 ```
 
 The `files:` entries are re-read **every scan**, so you can refresh a shared
@@ -243,6 +244,28 @@ known-bad list (like antivirus signatures) without touching the policy: drop
 in the new file and the next scan uses it. Good sources to populate it from:
 Hugging Face `unsafe` verdicts you've confirmed, incident response, or your
 security team's curation.
+
+**`feed: true` — Purser's known-bad model feed.** Hugging Face removes
+malicious repositories, and the warning disappears with them: a copy
+downloaded earlier looks clean from then on. The feed keeps the SHA-256 of
+files the Hub's scanners marked `unsafe` (and a second scanner confirmed), each
+with the repository and commit where it was seen. It ships with Purser and
+refreshes without an upgrade:
+
+```bash
+purser update-intel            # also fetches the latest feed
+purser update-intel --check    # what is active, and how old
+```
+
+A match is **BLOCKED** like any other denylist hash, and the finding says where
+the file was seen. Two things to know:
+
+- It is a **sample, not a complete list**. Hugging Face offers no way to list
+  flagged files, so the feed grows from weekly sweeps of recently changed
+  repositories. A file not on it has not been cleared.
+- It can contain **false positives**: it records what scanners flagged. If it
+  blocks something you trust, leave `feed` off and copy the lines you want into
+  your own `files:` list instead (same format).
 
 ### 10. Licence — `licenses`
 
@@ -409,6 +432,7 @@ denylist:                    # known-bad list — any match is BLOCKED
   publishers: []             # publisher globs
   models: []                 # model/repo name globs
   files: []                  # external hash-list files, re-read every scan
+  feed: false                # true = also use Purser's known-bad model feed
 
 licenses:                    # the licence the model card declares
   mode: off                  # off | allowlist | blocklist

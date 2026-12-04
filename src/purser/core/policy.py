@@ -37,6 +37,7 @@ Example:
       publishers: ["evil-*"]    # publisher globs
       models: ["*/nullif-ai*"]  # repo/name globs
       files: [/feeds/bad.txt]   # external hash feeds, re-read every evaluation
+      feed: true                # also use Purser's known-bad model feed
     licenses:                   # the licence the model card DECLARES
       mode: allowlist           # allowlist | blocklist | off
       list: [apache-2.0, mit, "bsd-*"]   # Hub licence ids, globs allowed
@@ -122,6 +123,7 @@ class Policy:
     denylist_publishers: list[str] = field(default_factory=list)  # globs
     denylist_models: list[str] = field(default_factory=list)      # repo/name globs
     denylist_files: list[str] = field(default_factory=list)       # external hash feeds
+    denylist_feed: bool = False          # include Purser's known-bad model feed
     licenses_mode: str = "off"           # off | allowlist | blocklist
     licenses_list: list[str] = field(default_factory=list)       # globs, lowercase
     licenses_unknown: str = "warn"       # allow | warn | deny
@@ -205,6 +207,7 @@ class Policy:
         p.denylist_publishers = [str(x).lower() for x in denylist.get("publishers", []) or []]
         p.denylist_models = [str(x).lower() for x in denylist.get("models", []) or []]
         p.denylist_files = [str(x) for x in denylist.get("files", []) or []]
+        p.denylist_feed = bool(denylist.get("feed", False))
 
         licenses = doc.get("licenses") or {}
         p.licenses_mode = _mode(licenses.get("mode", "off"))
@@ -366,10 +369,12 @@ class Policy:
             for fr in report.files:
                 if fr.sha256 and fr.sha256.lower() in bad_hashes:
                     blocked = True
+                    note = self._feed_note(fr.sha256.lower())
                     policy_findings.append(self._pf(
                         "POLICY_DENYLIST_HASH", Severity.CRITICAL,
                         "File content is on the known-bad denylist",
-                        f"file: {fr.path} sha256:{fr.sha256.lower()}",
+                        f"file: {fr.path} sha256:{fr.sha256.lower()}"
+                        + (f" — known-bad feed: {note}" if note else ""),
                     ))
         if self.denylist_publishers and publisher:
             matched = sorted(p for p in self.denylist_publishers
@@ -541,9 +546,13 @@ class Policy:
 
         Feed files use the same line format as the admission approved list
         (bare hex or ``sha256:<hex>``; ``#`` comments). An unreadable feed is
-        skipped — the inline entries still apply.
+        skipped — the inline entries still apply. `denylist.feed: true` adds
+        Purser's known-bad model feed (`core.intel.known_bad_entries`).
         """
         out = set(self.denylist_hashes)
+        if self.denylist_feed:
+            from purser.core import intel
+            out.update(intel.known_bad_entries())
         for path in self.denylist_files:
             try:
                 text = Path(path).read_text()
@@ -557,6 +566,13 @@ class Policy:
                 if m:
                     out.add(m.group(1).lower())
         return out
+
+    def _feed_note(self, digest: str) -> str:
+        """Where the known-bad feed says this content was seen, if listed."""
+        if not self.denylist_feed:
+            return ""
+        from purser.core import intel
+        return intel.known_bad_entries().get(digest, "")
 
     def _pf(self, rule_id: str, severity: Severity, title: str, detail: str = "") -> Finding:
         return Finding(rule_id=rule_id, severity=severity, title=title,
@@ -591,6 +607,7 @@ class Policy:
                 "publishers": self.denylist_publishers,
                 "models": self.denylist_models,
                 "files": self.denylist_files,
+                "feed": self.denylist_feed,
             },
             "licenses": {
                 "mode": self.licenses_mode,

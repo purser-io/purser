@@ -10,7 +10,7 @@ CORE_IMAGE  := $(REGISTRY)$(IMAGE):$(TAG)
 HF_IMAGE    := $(REGISTRY)$(IMAGE)-hf:$(TAG)
 VERSION     := $(shell python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
 
-.PHONY: help build-deep lock lock-verify sbom licenses build build-hf build-all buildx-all sign verify-sig scan scan-deps test clean base-digest apk-pins apk-pins-verify sigstore-trust-root loader-cves compliance-doc
+.PHONY: help build-deep lock lock-verify sbom licenses build build-hf build-all buildx-all sign verify-sig scan scan-deps test clean base-digest apk-pins apk-pins-verify sigstore-trust-root loader-cves known-bad compliance-doc
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -66,6 +66,9 @@ apk-pins-verify: ## Report apk pins that drifted from the live Wolfi repo (not a
 
 loader-cves: ## Refresh the vendored loader-CVE dataset from OSV.dev (model-scoped; network)
 	@python scripts/refresh_loader_cves.py
+
+known-bad: ## Grow the known-bad model feed from the Hub's scan verdicts (network; SWEEP=N recent models)
+	@python scripts/harvest_known_bad.py --sweep $(or $(SWEEP),1500)
 
 sigstore-trust-root: ## Refresh the vendored Sigstore trust root (needs purser[sigstore] + network)
 	@python -c "from sigstore.models import ClientTrustConfig, DEFAULT_TUF_URL; \

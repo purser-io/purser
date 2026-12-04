@@ -1,0 +1,22 @@
+# purser known-bad model feed
+#
+# SHA-256 digests of model-repository files that the HuggingFace Hub's
+# scanners marked `unsafe`, corroborated by at least one scanner other
+# than the pickle-import heuristic. Harvested from the Hub's public API
+# by scripts/harvest_known_bad.py; each line records where and when the
+# file was seen. Entries marked `test-fixture` are inert demonstration
+# files, kept so the feed can be tested.
+#
+# This is a SAMPLE, not a census: the Hub offers no query for flagged
+# files, so discovery sweeps recently modified repositories. Absence
+# from this list means nothing. Presence means the Hub's scanners
+# flagged these exact bytes — which can be a false positive.
+#
+# Format: one digest per line, `#` comments — usable directly as a
+# policy `denylist.files` entry, or via `denylist.feed: true`.
+# Last refreshed: 2026-12-03
+# Entries: 3
+
+sha256:1751794a0f89fc8b6b4fbab95afd2d39dd4c757d8871d9014bdcf83c1ba8df6f  # hf://mcpotato/42-eicar-street@8fb61c4d511e9aaff0ea55396a124aa292830efc danger.dat | flagged-by=jFrogScan,pickleImportScan,protectAiScan | seen=2026-12-03 | test-fixture
+sha256:176843d2092323e00fd3378f8a1afef4b85b6546d5123fa63f57b83386046e94  # hf://mcpotato/42-eicar-street@8fb61c4d511e9aaff0ea55396a124aa292830efc model_broken_X.pkl | flagged-by=jFrogScan,pickleImportScan,protectAiScan | seen=2026-12-03 | test-fixture
+sha256:e038b5168d9209267058112d845341cae83d92b1d1af0a10b66830acb7529494  # hf://mcpotato/42-eicar-street@8fb61c4d511e9aaff0ea55396a124aa292830efc eicar_test_file | flagged-by=avScan | seen=2026-12-03 | test-fixture

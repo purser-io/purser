@@ -216,7 +216,7 @@ re-verified **August 2026** — projects evolve; verify before relying on a cell
 | Docker + Kubernetes deploy | ✅ | ❌ | ❌ | ❌ | ◐ | ◐ |
 | Deploy-time enforcement (CI action + K8s admission webhook) | ✅ | ❌ | ❌ | ❌ | ❌ | ◐ |
 | Ingests upstream/third-party scanner verdicts (plugin signals) | ✅ | ❌ | ❌ | ❌ | ❌ | ◐ |
-| Known-bad denylist (content hashes + publisher globs, offline refresh) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Known-bad denylist (content hashes + publisher globs, offline refresh; open hash feed) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Loader-CVE intel (declared framework version → known load-time RCE, refreshable) | ✅⁵ | ❌ | ❌ | ❌ | ◐ | ✅ |
 | Live threat feeds / behavioral backdoor / dashboards | ❌⁵ | ❌ | ❌ | ❌ | ❌ | ✅ |
 
@@ -305,6 +305,7 @@ denylist:                   # known-bad IOCs — any match is BLOCKED
   models: ["*/nullif-ai*"]  # repo/name globs
   files: [/feeds/bad.txt]   # external hash feeds (one digest per line),
                             #   re-read every scan — refresh like AV signatures
+  feed: true                # also use Purser's known-bad model feed
 licenses:                   # the licence the model card DECLARES
   mode: allowlist           # off | allowlist | blocklist
   list: [apache-2.0, mit, "bsd-*"]
@@ -347,8 +348,21 @@ updated feed — a remounted ConfigMap, a synced IOC list — takes effect witho
 a policy reload. Populate it from upstream `unsafe` verdicts, incident
 response, or your own curation.
 
+`denylist.feed: true` adds **Purser's known-bad model feed**: the SHA-256 of
+files the Hugging Face Hub's scanners marked `unsafe` and a second scanner
+corroborated, each recorded with the repository and commit it was seen in
+([`known_bad_models.txt`](src/purser/data/known_bad_models.txt)). The Hub
+removes malicious repositories and the warning goes with them; the feed is
+what lets a copy downloaded earlier still be recognised, including by
+`purser recheck`. It ships with the package, grows from a weekly sweep
+(`scripts/harvest_known_bad.py`, reviewed PR), and refreshes on your side with
+`purser update-intel`. It is a sample of recent Hub activity, not a census,
+and it records scanner verdicts, so it can contain false positives. It is off
+unless a policy opts in (`policies/strict.yaml` does).
+
 Example policies live in [`policies/`](policies/): `default.yaml`,
-`strict.yaml`, `allowlist-us-eu.yaml`, `signed-only.yaml`.
+`strict.yaml`, `allowlist-us-eu.yaml`, `signed-only.yaml`,
+`permissive-licenses.yaml`.
 
 ## Verified provenance (model signing)
 
@@ -449,7 +463,7 @@ purser scan model.pkl --format sarif > report.sarif                     # CI int
 purser scan ./model-dir --format cyclonedx -o mlbom.json                # CycloneDX 1.7 ML-BOM
 purser policy-check policies/strict.yaml
 purser origins deepseek-ai
-purser update-intel                    # refresh loader-CVE intel (no upgrade needed)
+purser update-intel                    # refresh loader-CVE intel + the known-bad feed (no upgrade needed)
 purser scan hf://org/model --revision <commit-sha>   # pin the scan to one commit
 purser recheck --store approved.txt    # do past approvals still stand today?
 purser hub-identities                  # repositories recorded for namespace-reuse checks
@@ -510,6 +524,8 @@ curl -H "X-API-Key: $PURSER_API_KEY" \
 | `PURSER_LOADER_CVES` | *(vendored)* | Path to a loader-CVE dataset that replaces both the vendored one and any `update-intel` copy — full operator control (air-gap distribution). |
 | `PURSER_INTEL_URL` | *(project repo)* | URL `purser update-intel` fetches the dataset from — point at an internal mirror. |
 | `PURSER_INTEL_DIR` | `~/.purser` | Where `update-intel` installs the dataset (scans prefer it over the vendored copy). |
+| `PURSER_KNOWN_BAD` | *(vendored)* | Path to a known-bad model feed that replaces both the vendored one and any `update-intel` copy (air-gap distribution). Used by policies with `denylist.feed: true`. |
+| `PURSER_KNOWN_BAD_URL` | *(project repo)* | URL `purser update-intel` fetches the known-bad feed from — point at an internal mirror. |
 | `PURSER_CARD_ATTESTATIONS` | `0` | `1`/`true`/`yes`/`on` enables the opt-in model-card / eval-attestation gate on hub scans. Distinct from the generic per-source gate `PURSER_SIGNAL_CARD_ATTESTATIONS` — both must be enabled for the gate to run. |
 | `PURSER_AUTO_APPROVE` | `0` | `1` auto-populates the admission webhook's approved-digest list from verdicts: verdicts in `PURSER_AUTO_APPROVE_VERDICTS` (default `PASS`) approve each scanned file's sha256; FAIL/BLOCKED revokes. Each entry records its source (`hf://org/name@<commit>` for Hub scans) so `purser recheck` can re-evaluate it later. |
 | `PURSER_APPROVALS_PATH` | *(unset)* | File backend for auto-approval (the exact format the webhook reads — commit/sync it into the ConfigMap via GitOps). |
@@ -916,6 +932,11 @@ is >90 days old, table-format scans print a one-line hint. Air-gapped: point
 `PURSER_INTEL_URL` at an internal mirror, or distribute the file yourself via
 `PURSER_LOADER_CVES` (in Kubernetes, a mounted ConfigMap). Run
 `purser update-intel` on a cron/CI schedule for a fleet.
+
+The same command refreshes the [known-bad model feed](#policy-engine) under
+the same rules (`PURSER_KNOWN_BAD` env → `~/.purser/` → vendored;
+`PURSER_KNOWN_BAD_URL` for a mirror). A feed that fails validation is reported
+and the previous copy kept, without undoing the loader-CVE update.
 
 **Writing your own.** Third-party sources register via the `purser.signals`
 entry-point group — expose a zero-arg factory returning an object with

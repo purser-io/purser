@@ -65,6 +65,17 @@ GitHub notes are generated automatically; this file is the curated summary.
   re-scans too). Reports `ok` / `revoke` / `attention` / `unverified`; exits
   1 when anything would be revoked; `--revoke` removes those digests from
   the approvals store (file or ConfigMap backend).
+- **Known-bad model feed.** `denylist.feed: true` blocks content whose
+  SHA-256 is on a feed of files the Hugging Face Hub's scanners marked
+  `unsafe` and a second scanner corroborated — so a copy downloaded before a
+  malicious repository was removed is still recognised, and `purser recheck`
+  revokes an approval whose digest is added later. Vendored at
+  `src/purser/data/known_bad_models.txt`, refreshed by `purser update-intel`
+  (`PURSER_KNOWN_BAD`, `PURSER_KNOWN_BAD_URL`), grown by
+  `scripts/harvest_known_bad.py` on a weekly reviewed PR
+  (`known-bad-refresh.yml`, `make known-bad`). Off unless a policy opts in;
+  `policies/strict.yaml` now does. A sample of recent Hub activity, not a
+  complete list.
 - **Licence and lineage policy** (`licenses:` and `lineage:` blocks). Allow or
   block models by the licence their card declares and by the `base_model` a
   fine-tune, quantisation, adapter or merge names
