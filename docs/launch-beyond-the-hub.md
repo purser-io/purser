@@ -1,9 +1,9 @@
 # Hugging Face scans your models. It doesn't decide for you.
 
-*Draft launch post for Purser 0.4.0. Not yet published. Suggested venues: the
-GitHub release notes, r/netsec, r/MachineLearning, Hacker News, the MLSecOps
-and CNCF Security TAG Slacks. Every command below was run against the live
-Hub on 2026-12-03; re-run them before posting, since Hub state changes.*
+*Launch post for Purser 0.4 (published with the
+[v0.4.1 release](https://github.com/purser-io/purser/releases/tag/v0.4.1)).
+Every command below was run with `purser 0.4.1` from PyPI against the live
+Hub on 2026-12-04. Hub state changes, so your output may differ.*
 
 ---
 
@@ -31,7 +31,7 @@ you when a model you deployed last month gets flagged today.
 
 That is not a criticism of the Hub. A public registry cannot know your
 policy. But it means the verdict has to be picked up and enforced somewhere
-on your side, and that is the part Purser 0.4.0 fills in.
+on your side, and that is the part Purser 0.4 fills in.
 
 ## 1. Decide before downloading
 
@@ -46,7 +46,7 @@ Target: hf://mcpotato/42-eicar-street
 Revision: 8fb61c4d511e9aaff0ea55396a124aa292830efc (moving ref `main` — pin with
 --revision 8fb61c4d511e9aaff0ea55396a124aa292830efc)
 Decided before download: 9 file(s) listed, none fetched
-Files scanned: 0    Duration: 0.44s
+Files scanned: 0    Duration: 0.19s
   HIGH    HF_UPSTREAM_UNSAFE      ... flag `model_broken_X.pkl` as unsafe
   HIGH    HF_UPSTREAM_UNSAFE      ... flag `danger.dat` as unsafe
   HIGH    HF_UPSTREAM_UNSAFE      ... flag `eicar_test_file` as unsafe
@@ -98,7 +98,7 @@ Today the feed is nearly empty, and that should be said plainly: it ships
 with three inert test-fixture hashes, because the first sweep of 1,200
 recently modified repositories found no other file that a second scanner
 corroborated. The Hub has no query for "all flagged files", so the feed
-grows from a weekly sweep. What ships in 0.4.0 is the mechanism; absence
+grows from a weekly sweep. What ships in 0.4 is the mechanism; absence
 from the list means nothing.
 
 ## 5. Policy on what the model says about itself
@@ -143,9 +143,11 @@ The longer, gap-by-gap version is in
 ```console
 pip install 'purser[hf]'
 purser scan hf://mcpotato/42-eicar-street
-purser scan hf://facebook/musicgen-small --policy policies/permissive-licenses.yaml
+
+curl -sO https://raw.githubusercontent.com/purser-io/purser/v0.4.1/policies/permissive-licenses.yaml
+purser scan hf://facebook/musicgen-small --policy permissive-licenses.yaml
 ```
 
-Or use the live demo Space, which runs the same code (link it here once the
-Space is pushed: see `demo/hf-space/DEPLOY.md`). Purser is Apache-2.0:
+Container images and the Helm chart are `0.4.1` (0.4.0 was published to PyPI
+only). Purser is Apache-2.0:
 <https://github.com/purser-io/purser>.
