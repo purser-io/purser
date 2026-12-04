@@ -356,7 +356,9 @@ removes malicious repositories and the warning goes with them; the feed is
 what lets a copy downloaded earlier still be recognised, including by
 `purser recheck`. It ships with the package, grows from a weekly sweep
 (`scripts/harvest_known_bad.py`, reviewed PR), and refreshes on your side with
-`purser update-intel`. It is a sample of recent Hub activity, not a census,
+`purser update-intel`. As of 0.4.0 it contains only three inert test-fixture
+hashes (the first sweep of 1,200 repositories found nothing else that a
+second scanner corroborated). It is a sample of recent Hub activity, not a census,
 and it records scanner verdicts, so it can contain false positives. It is off
 unless a policy opts in (`policies/strict.yaml` does).
 

@@ -735,3 +735,32 @@ def test_scan_without_metadata_is_not_a_clean_pass(monkeypatch, downloads):
     report = hubscan.scan_hub_repo(REPO)
     assert report.verdict == Verdict.WARN
     assert any("not pinned" in f.detail for f in report.all_findings)
+
+
+def test_api_rejects_path_like_ids_and_does_not_echo_errors(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from purser import api
+
+    monkeypatch.setenv("PURSER_ENABLE_HF", "1")
+    monkeypatch.delenv("PURSER_API_TOKEN", raising=False)
+    client = TestClient(api.app)
+    bad = client.post("/v1/scan/huggingface", json={"repo_id": "../../etc"})
+    assert bad.status_code == 422
+
+    def boom(*_a, **_k):
+        raise RuntimeError("https://hub/secret-path?token=hunter2")
+
+    monkeypatch.setattr(api, "scan_hub_repo", boom)
+    failed = client.post("/v1/scan/huggingface", json={"repo_id": REPO})
+    assert failed.status_code == 502
+    assert "hunter2" not in failed.text and "RuntimeError" in failed.text
+
+
+def test_odd_revisions_are_rejected_before_any_request(monkeypatch):
+    hubapi = FakeHub(monkeypatch, {REPO: body()})
+    for rev in ("../main", "a b", "x?y=1", "-rf"):
+        with pytest.raises(hub.HubError):
+            hub.fetch_repo_info(REPO, revision=rev)
+    assert not hubapi.urls
+    assert hub.fetch_repo_info(REPO, revision="refs/pr/3").sha == SHA_A

@@ -45,7 +45,13 @@ from purser.core import atlas, audit, card, compliance, metrics
 from purser.core.env import env_get
 from purser.core.findings import NOT_DOWNLOADED, FileResult, ScanReport, Verdict
 from purser.core.hf import download_repo
-from purser.core.hub import HubError, HubRepoInfo, fetch_repo_info, valid_repo_id
+from purser.core.hub import (
+    HubError,
+    HubRepoInfo,
+    fetch_repo_info,
+    valid_repo_id,
+    valid_revision,
+)
 from purser.core.policy import Policy
 from purser.core.provenance import resolve as resolve_provenance
 from purser.core.scanner import scan_target
@@ -205,6 +211,8 @@ def scan_hub_repo(
     """
     if not valid_repo_id(repo_id):
         raise ValueError(f"not a valid Hub repo id: {repo_id!r}")
+    if not valid_revision(revision):
+        raise ValueError(f"not a valid revision: {revision!r}")
     policy = policy or Policy.default()
     say = notify or (lambda _msg: None)
     use_preflight = preflight_enabled() if preflight is None else preflight

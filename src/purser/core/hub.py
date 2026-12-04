@@ -38,6 +38,7 @@ DEFAULT_ENDPOINT = "https://huggingface.co"
 
 _COMMIT_SHA = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_REVISION = re.compile(r"^[A-Za-z0-9][\w.\-/]{0,254}$")
 _REPO_ID = re.compile(r"^[A-Za-z0-9][\w.\-]*(?:/[A-Za-z0-9][\w.\-]*)?$")
 
 # A repo listing is JSON metadata, never model bytes. Cap it anyway so a
@@ -74,6 +75,12 @@ def valid_repo_id(repo_id: str) -> bool:
     segments — the id is placed in a URL that may carry a token."""
     return (bool(_REPO_ID.match(repo_id or ""))
             and ".." not in repo_id and len(repo_id) <= 200)
+
+
+def valid_revision(revision: str | None) -> bool:
+    """None, or a branch / tag / commit name made of ordinary ref characters."""
+    return revision is None or (
+        bool(_REVISION.match(revision)) and ".." not in revision)
 
 
 def endpoint() -> str:
@@ -184,6 +191,8 @@ def fetch_repo_info(repo_id: str, revision: str | None = None,
     """
     if not valid_repo_id(repo_id):
         raise HubError(f"not a valid Hub repo id: {repo_id!r}", status=400)
+    if not valid_revision(revision):
+        raise HubError(f"not a valid revision: {revision!r}", status=400)
     repo = urllib.parse.quote(repo_id, safe="/")
     url = f"{endpoint()}/api/models/{repo}"
     if revision:

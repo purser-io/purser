@@ -61,8 +61,10 @@ GitHub notes are generated automatically; this file is the curated summary.
   format `not-downloaded`). Metadata never passes a model, and rules a
   signature or provenance file could change are left to the full scan when
   the repo lists one.
-- **Hub repo ids are validated** (`name` or `org/name`) before any request
-  is made; a path-like id is rejected.
+- **Hub repo ids and revisions are validated** before any request is made;
+  a path-like value is rejected (`POST /v1/scan/huggingface` answers 422).
+  That endpoint's 502 no longer includes the underlying exception text,
+  which is logged server-side instead.
 - **`purser recheck`.** Re-evaluates every approved digest against the
   policy's hash denylist and, for approvals from a Hub scan, against the
   Hub's current metadata for the recorded commit — no download (`--full`
@@ -83,7 +85,8 @@ GitHub notes are generated automatically; this file is the curated summary.
   (`PURSER_KNOWN_BAD`, `PURSER_KNOWN_BAD_URL`), grown by
   `scripts/harvest_known_bad.py` on a weekly reviewed PR
   (`known-bad-refresh.yml`, `make known-bad`). Off unless a policy opts in;
-  `policies/strict.yaml` now does. A sample of recent Hub activity, not a
+  `policies/strict.yaml` now does. Ships with three inert test-fixture
+  hashes only: the first sweep found no other corroborated file. A sample of recent Hub activity, not a
   complete list.
 - **Licence and lineage policy** (`licenses:` and `lineage:` blocks). Allow or
   block models by the licence their card declares and by the `base_model` a

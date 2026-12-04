@@ -94,9 +94,12 @@ a feed of SHA-256 digests of files the Hub's scanners flagged as unsafe,
 kept only when a second scanner agrees. A policy opts in with
 `denylist.feed: true`.
 
-The feed is small and honest about it. The Hub has no query for "all
-flagged files", so the feed is built by sweeping recently modified
-repositories each week. It is a sample. Absence from it means nothing.
+Today the feed is nearly empty, and that should be said plainly: it ships
+with three inert test-fixture hashes, because the first sweep of 1,200
+recently modified repositories found no other file that a second scanner
+corroborated. The Hub has no query for "all flagged files", so the feed
+grows from a weekly sweep. What ships in 0.4.0 is the mechanism; absence
+from the list means nothing.
 
 ## 5. Policy on what the model says about itself
 

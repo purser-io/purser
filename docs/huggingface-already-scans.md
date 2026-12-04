@@ -150,7 +150,10 @@ Purser's core never does; see *Out of scope* in the [roadmap](../ROADMAP.md).
 - **`recheck` knows the source only for Hub scans.** Approvals from local or
   uploaded files have no upstream to ask, so they are checked against your
   known-bad hash list only. It runs when you run it: schedule it (cron, CI).
-- **The known-bad feed is small and partial.** It records what weekly sweeps
+- **The known-bad feed is small and partial.** As of 0.4.0 it holds only
+  three inert test-fixture hashes: the first sweep (1,200 recently modified
+  repositories, 2026-12-03) found no other file that a second scanner
+  corroborated. The mechanism ships; the content has to accumulate. It records what weekly sweeps
   of recently changed repositories happened to find, and it relays scanner
   verdicts, false positives included. It is not a live threat feed.
 - **No behavioural backdoor detection or dashboard.** Those

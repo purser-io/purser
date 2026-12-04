@@ -260,6 +260,11 @@ purser update-intel --check    # what is active, and how old
 A match is **BLOCKED** like any other denylist hash, and the finding says where
 the file was seen. Two things to know:
 
+- It **starts nearly empty**. As of 0.4.0 it holds only three inert
+  test-fixture hashes: the first sweep (1,200 recently modified
+  repositories, 2026-12-03) found no other file that a second scanner
+  corroborated. Add your own hashes with `denylist.hashes` or
+  `denylist.files`.
 - It is a **sample, not a complete list**. Hugging Face offers no way to list
   flagged files, so the feed grows from weekly sweeps of recently changed
   repositories. A file not on it has not been cleared.
