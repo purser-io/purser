@@ -10,7 +10,7 @@
 # this image on purpose; run the separate HF worker (Dockerfile.hf) for that.
 
 # Pinned by digest for reproducible builds (update with: make base-digest).
-ARG WOLFI=cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54
+ARG WOLFI=cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
 
 FROM ${WOLFI} AS build
 WORKDIR /app
@@ -48,13 +48,13 @@ RUN apk add --no-cache \
       gdbm=1.26-r10 \
       libbz2-1=1.0.8-r31 \
       libexpat1=2.11.0-r0 \
-      libffi=3.8.2-r0 \
+      libffi=3.8.3-r0 \
       libstdc++=16.2.0-r5 \
       libuuid=2.42.4-r4 \
       libzstd1=1.6.0-r0 \
       mpdecimal=4.0.1-r7 \
-      ncurses=6.6.20261128-r0 \
-      ncurses-terminfo-base=6.6.20261128-r0 \
+      ncurses=6.6.20261205-r0 \
+      ncurses-terminfo-base=6.6.20261205-r0 \
       py3-pip-wheel=26.3-r0 \
       python-3.14-base=3.14.10_git20261202-r0 \
       python-3.14-runtime=3.14.10_git20261202-r0 \
