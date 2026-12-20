@@ -28,7 +28,7 @@ deep = []
 # opentelemetry-api 1.46.0 (2026-12-04) changed `get_logger()` and breaks
 # fastapi 0.165.1's telemetry hook on every request. Excluded for tests until
 # either side ships a fix; the container images are unaffected (hash-pinned).
-dev = ["pytest>=8.0", "httpx>=0.27", "ruff==0.17.6", "cryptography>=42",
+dev = ["pytest>=8.0", "httpx>=0.27", "ruff==0.17.7", "cryptography>=42",
        "opentelemetry-api!=1.46.0"]
 
 [project.scripts]
