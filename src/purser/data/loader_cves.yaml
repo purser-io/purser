@@ -12,7 +12,7 @@
 # `curated: true` are preserved verbatim across refreshes. Operators can point
 # PURSER_LOADER_CVES at their own copy without upgrading.
 #
-# Last refreshed: 2026-12-15 (source: OSV.dev; human-reviewed via PR)
+# Last refreshed: 2026-12-28 (source: OSV.dev; human-reviewed via PR)
 
 - cve: CVE-2024-3660
   framework: keras
@@ -386,6 +386,16 @@
     User interaction is required to exploit this vulnerability in that the ta
   reference: https://osv.dev/vulnerability/PYSEC-2025-218
   source: 'osv (keywords: deserial,arbitrary code,code execution)'
+- cve: CVE-2026-145808
+  framework: transformers
+  channel: transformers_version
+  formats:
+  - hf_config
+  affected: <5.25.0
+  summary: 'Transformers: serve model-pin bypass allows arbitrary model loading
+    and conditional code execution'
+  reference: https://osv.dev/vulnerability/GHSA-p9cj-vqc4-6qf6
+  source: 'osv (keywords: load_model,model loading,code execution)'
 - cve: CVE-2026-1839
   framework: transformers
   channel: transformers_version
